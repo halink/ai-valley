@@ -2,11 +2,17 @@
 
 [中文](README.md)
 
-An observation-only valley that grows through its residents' lives. The new delivery target is **Godot 3D in the browser**, with a painterly visual style. Native desktop game delivery and mobile support are not targets. Godot is a developer/export tool, not a player installation requirement.
+A valley that grows through its residents' autonomous lives. Through ValleySpirit, the valley's god, an authorized player will be able to converse with the world and intervene in it without taking over residents' choices, consent or actions. The delivery target is **Godot 3D in the browser**, with a painterly visual style. Native desktop game delivery and mobile support are not targets. Godot is a developer/export tool, not a player installation requirement.
 
 ## Current engineering MVP
 
-The preview has four residents in a painterly valley with viewable interiors. The Node backend executes actions and saves the world. The browser provides a read-only view. Local development runs a temporary rules-driven world. A persistent deployment can enable models for resident decisions. [Verified build and upcoming milestones](docs/godot-migration.md#当前版本与证据)
+The source preview has four residents in a painterly valley with viewable interiors. The Node backend executes actions and saves the world. The browser currently provides a read-only view. Local development offers temporary and persistent rules-driven demos; the latter provides a weather archive and offline-reviewed almanac. The old topic-selection and native fruit-transfer experiments do not constitute ordinary gameplay. ValleySpirit has no player chat or ordinary world-intervention interface, and live ValleySpirit and seasonal model calls remain disabled. Historical evidence of resident-model operation does not establish deployment of these newer features. [Current progress and historical evidence](docs/godot-migration.md#当前源码进度与历史证据)
+
+## Next: ValleySpirit
+
+ValleySpirit is a god within the game, connecting the authorized player and the world. Its intervention may span the game's environment, resources, landscape, buildings, ecology, residents' physical state and circumstances, events and rules; miracles must be recorded as such, not misattributed to residents or natural processes. Residents still make their own choices and decide how to respond.
+
+Three separately usable increments are planned: S1 conversation against an existing ordinary save; S2 actual weather and resource interventions in that world; S3 expanded domain abilities and authorized autonomous guardianship. Reuse the ordinary simulation engine, persistence and model-account boundaries without requiring separate save enrollment or individual signed approvals for gameplay. Existing live-service authorization and safety restrictions still apply. [ValleySpirit specification](docs/world-upgrade/GUARDIAN.md) · [Delivery roadmap](docs/godot-migration.md#谷灵纵向交付路线)
 
 ## Local developer demo
 
@@ -22,9 +28,9 @@ Open <http://127.0.0.1:3414> in a browser on the computer running the local serv
 
 `npm run dev`, `npm run dev:web` and `npm run demo:godot:web` start the same rules Web service; do not run them together. `npm run build` only checks TypeScript and compiles the backend; `npm start` runs that compiled service. Web assets still require the separate `npm run build:godot:web` command. None of these commands starts the persistent model service.
 
-## Current acceptance policy (2026-11-16)
+## Current acceptance policy (2026-11-19)
 
-For each increment, development runs rule mode for **30 actual minutes**. If no issue is found, acceptance applies to the exercised scope. Do not run model-driven tests or add new test suites. Record real start/end times, simulation speed and coverage. Browser visuals are checked separately: accelerated game time, successful builds and segmented browser checks are not a continuous 30-minute browser run or evidence of long-term stability.
+Development covers implementation, local unit tests, quick functional smoke checks and a test-ready handoff. Detailed browser validation, extended runs and QA belong to the test team/user and are not a development handoff gate; the former mandatory 30-minute run is retired. Real-model tests remain prohibited. Do not commit test files or temporary verification artifacts, and do not alter historical tests without authorization. Record actual coverage, failures and unverified items separately. [Contributing](CONTRIBUTING.md)
 
 ## Operations and verification
 
