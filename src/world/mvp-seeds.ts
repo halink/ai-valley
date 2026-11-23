@@ -13,6 +13,8 @@ export function validateMvpSeeds(w:World):void {
 export function adoptMvpSeeds(w:World):boolean {
  if(!hasMvpHamlet(w)||w.mvpRooms?.version!==1)return false;
  validateMvpSeeds(w);if(w.mvpSeeds)return false;
+ // There is no population to provision when upgrading an empty settlement.
+ if(!w.residents.some(r=>r.status==='alive'&&r.residency!=='outside'))return false;
  w.mvpSeeds={version:1,adoptedAt:w.minute,initial:8,stock:8,claimed:{},saved:{}};
  emitEvent(w,{kind:'action',actors:[],place:{...w.buildings.find(b=>b.id===MVP_HALL)!.door},text:'山居灶堂备下8份有限芜菁种子，可到种台逐份领取；此种源不自动补充。'});
  return true;

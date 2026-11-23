@@ -222,8 +222,11 @@ function safeSite(w:World,preferred:Vec,field=false):Vec{
 export function adoptMvpResources(w:World,fresh=false):boolean{
  if(!hasMvpHamlet(w)||w.map.mvpGarden?.version!==1)return false;
  validateMvpResources(w);if(w.mvpResources)return false;
- const next=structuredClone(w),budget=mvpResourceBudget(next);
- if(!budget.population)throw Error('godot_mvp_resource_population_empty');
+ const budget=mvpResourceBudget(w);
+ // An extinct (or wholly absent) existing population has no subsistence
+ // budget to provision. Retain its original stocks and renewal rules.
+ if(!budget.population){if(fresh)throw Error('godot_mvp_resource_population_empty');return false;}
+ const next=structuredClone(w);
  const s:MvpResources={version:1,adoptedAt:w.minute,lastMinute:w.minute,...budget,renewal:{},addedResourceIds:[],addedPlotIds:[]};
  // Allocate extra empty beds first; their walkable footprint takes precedence.
  for(const r of next.residents.filter(r=>r.status==='alive'&&r.residency!=='outside')){
