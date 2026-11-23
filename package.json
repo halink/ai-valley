@@ -2,7 +2,7 @@
   "name": "ai-valley",
   "version": "2.2.0",
   "private": true,
-  "description": "An observation-only AI settlement simulation",
+  "description": "An autonomous AI settlement simulation with a world guardian",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -15,8 +15,7 @@
     "demo:godot:web": "node --import tsx src/server/godot-web-main.ts",
     "dev:web:persistent": "node --import tsx src/server/godot-mvp-persistent-main.ts",
     "start:web:persistent": "node build/server/godot-mvp-persistent-main.js",
-    "dev:web:rules:persistent": "node --import tsx src/server/godot-mvp-rules-persistent-main.ts",
-    "dev:weather-editorial:preview": "node --import tsx src/server/ordinary-weather-editorial-preview-main.ts"
+    "dev:web:rules:persistent": "node --import tsx src/server/godot-mvp-rules-persistent-main.ts"
   },
   "devDependencies": {
     "@types/node": "22.19.0",

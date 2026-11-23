@@ -6,13 +6,13 @@ A valley that grows through its residents' autonomous lives. Through ValleySpiri
 
 ## Current engineering MVP
 
-The source preview has four residents in a painterly valley with viewable interiors. The Node backend executes actions and saves the world. The browser currently provides a read-only view. Local development offers temporary and persistent rules-driven demos; the latter provides a weather archive and offline-reviewed almanac. The old topic-selection and native fruit-transfer experiments do not constitute ordinary gameplay. ValleySpirit has no player chat or ordinary world-intervention interface, and live ValleySpirit and seasonal model calls remain disabled. Historical evidence of resident-model operation does not establish deployment of these newer features. [Current progress and historical evidence](docs/godot-migration.md#当前源码进度与历史证据)
+The source preview has four residents in a painterly valley with viewable interiors. S1–S3 connect authorized players to factual and optional model-assisted ValleySpirit dialogue, typed world interventions, and optional low-frequency guardianship. The ordinary engine, save transaction, and configured resident model account are reused. The local rules demo calls no model. Historical approval and developmental-save entrypoints have been retired from ordinary gameplay. The changes are not yet evidence of a production deployment. [Implementation and verification scope](docs/implementation/valley-spirit-delivery.md#s3-当前实现)
 
 ## Next: ValleySpirit
 
 ValleySpirit is a god within the game, connecting the authorized player and the world. Its intervention may span the game's environment, resources, landscape, buildings, ecology, residents' physical state and circumstances, events and rules; miracles must be recorded as such, not misattributed to residents or natural processes. Residents still make their own choices and decide how to respond.
 
-Three separately usable increments are planned: S1 conversation against an existing ordinary save; S2 actual weather and resource interventions in that world; S3 expanded domain abilities and authorized autonomous guardianship. Reuse the ordinary simulation engine, persistence and model-account boundaries without requiring separate save enrollment or individual signed approvals for gameplay. Existing live-service authorization and safety restrictions still apply. [ValleySpirit specification](docs/world-upgrade/GUARDIAN.md) · [Delivery roadmap](docs/godot-migration.md#谷灵纵向交付路线)
+S1 conversation, S2 weather/resource interventions and S3 expanded domain tools and authorized autonomous guardianship share the ordinary simulation and persistence. Guardianship is off by default, with no additional provider calls. Actual provider use and deployment still require authorization. [ValleySpirit specification](docs/world-upgrade/GUARDIAN.md) · [Implemented scope](docs/implementation/valley-spirit-delivery.md#s3-当前实现)
 
 ## Local developer demo
 

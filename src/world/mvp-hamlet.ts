@@ -17,8 +17,15 @@ export function assertMvpPopulation(w:World):void {
  const expanded=hasMvpHamlet(w);
  const people=expanded?MVP_RESIDENTS:MVP_RESIDENTS.slice(0,2);
  const roomIds=expanded?[MVP_HALL,...homes.map(h=>h.id)]:[MVP_HALL];
+ // Four fixed resident dwellings retain their original authority. An extra
+ // public building must be a real S3 creation, not a forged home assignment.
+ const extra=w.buildings.filter(b=>!roomIds.includes(b.id)),created=new Set(w.events.flatMap(e=>{
+  const f=e.valleySpiritEffect;
+  return f?.effect.type==='building.create'&&'detail'in f&&f.detail.createdBuildingId?[f.detail.createdBuildingId]:[];
+ }));
  if(w.residents.length!==people.length||people.some(id=>!w.residents.some(r=>r.id===id))
-  ||w.buildings.length!==roomIds.length||roomIds.some(id=>!w.buildings.some(b=>b.id===id)))throw Error('godot_mvp_save_mismatch');
+  ||new Set(w.buildings.map(b=>b.id)).size!==w.buildings.length||roomIds.some(id=>!w.buildings.some(b=>b.id===id))||
+  extra.some(b=>!expanded||!created.has(b.id)||!b.id.startsWith('valley-spirit-building:')||!['home','lodge'].includes(b.kind)||b.ownerId!=='commons'||b.residents.length))throw Error('godot_mvp_save_mismatch');
  if(!expanded)return;
  const hall=w.buildings.find(b=>b.id===MVP_HALL)!;
  if(hall.kind!=='lodge'||hall.capacity!==0||hall.ownerId!=='commons'||hall.residents.length)throw Error('godot_mvp_invalid_hamlet');

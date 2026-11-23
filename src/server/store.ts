@@ -1,39 +1,24 @@
+import {assertValleySpiritEffectAdvance} from '../world/valley-spirit-intervention.js';
 import {assertInitialOrdinaryFreshGenesisCommit,readInitialOrdinaryFreshGenesis,recordInitialOrdinaryFreshGenesis,type OrdinaryFreshGenesisLease} from './ordinary-fresh-genesis.js';
-import {appendOrdinarySelectionIntent,hasOrdinarySelectionIntentState,ordinarySelectionIntentSigningSnapshot,
- ownsOrdinarySelectionIntentPin,type OrdinarySelectionIntentHead,type OrdinarySelectionIntentPin} from './ordinary-g1-selection-intent.js';
-import {ordinaryG1DecisionSaveScope} from './valley-spirit-ordinary-g1-decision.js';
-import {assertStoppedEventArchive,assertStoppedEventAuthority} from './valley-spirit-ordinary-stopped-continuation.js';
-import {digestOrdinaryDue,encodeOrdinaryDevelopmentDue,hasOrdinaryDevelopmentDue,ordinaryDevelopmentDueHead,ordinaryDevelopmentDueTerms,
- readOrdinaryDevelopmentDue,readOrdinaryDevelopmentDueRecord,ordinaryDueExecutionTerms,verifyOrdinaryDueExecution,verifyOrdinaryDevelopmentDue,writeOrdinaryDevelopmentDue} from './ordinary-g2-development-due.js';
-import {prepareOrdinaryDevelopmentDueNativeMinute} from './godot-mvp.js';
-import {inspectMvpGroundFruitGeography} from '../world/mvp-ground-fruit.js';
-import {rehearseDetachedNativeLot} from './valley-spirit-ordinary-g1-rehearsal.js';
-import {projectOrdinaryDevelopmentV3Fairness,ownsOrdinaryDevelopmentV3Pin,ordinaryDevelopmentV3Terms,verifyOrdinaryDevelopmentV3,encodeOrdinaryDevelopmentV3,readOrdinaryDevelopmentV3,writeOrdinaryDevelopmentV3,prepareOrdinaryDevelopmentV3Minute,writeOrdinaryDevelopmentV3Minute,prepareOrdinaryDevelopmentV3TerminalMinute,writeOrdinaryDevelopmentV3TerminalMinute,type OrdinaryDevelopmentV3Pin} from './ordinary-g2-development-v3.js';
-import {ownsSelectedPositiveRehearsal,type openSelectedOrdinaryRehearsal} from './valley-spirit-ordinary-selected-rehearsal.js';
+import {digestOrdinaryDue,hasOrdinaryDevelopmentDue,readOrdinaryDevelopmentDue} from './ordinary-g2-development-due.js';
+import {ownsOrdinaryDevelopmentV3Pin,readOrdinaryDevelopmentV3,type OrdinaryDevelopmentV3Pin} from './ordinary-g2-development-v3.js';
 import {assertOrdinaryG2DevelopmentPath,guardOrdinaryG2DevelopmentOriginCommit,inspectOrdinaryG2DevelopmentOrigin,type OrdinaryG2DevelopmentOrigin} from './ordinary-g2-development-origin.js';
-import {currentClosedRain} from './valley-spirit-persistent-rules-shadow.js';
-import {ordinaryCandidateClosedRainKey,buildOrdinaryMultiCandidatePreview,type CandidateJournal,type OrdinaryMultiCandidatePin} from './valley-spirit-ordinary-multi-candidate.js';
 import {openOrdinaryNativeShelterLease,type OrdinaryNativeShelterOptions} from './ordinary-native-shelter-custody.js';
 import {openOrdinaryNativeSpeechLease,type OrdinaryNativeSpeechOptions} from './ordinary-native-speech-custody.js';
-import {appendDisposableNativeSpeech,ownsDisposableSpeechPurpose,type DisposableSpeechPurpose} from './disposable-native-addressed-speech.js';
-import type {GroundDiscoveryHead} from '../world/mvp-ordinary-aged-ground-discovery.js';
-import {advanceDisposableNativeAgedSourceFlow,advanceDisposableNativeAgedTransfer,assertDisposableNativeAgedTransferStorage,isDisposableNativeAgedTransferPin,hasDisposableNativeAgedTransfer,makeDisposableNativeAgedBirth,prepareDisposableNativeAgedTransfer,projectDisposableHeldForNativeEating,projectCurrentDisposableGroundApproach,type Eating,projectDisposableNativeAgedTransfer,projectDisposableNativeAgedFairness,projectActiveDisposableGroundForObservation,projectActiveDisposableGroundForPickup,projectDisposableGroundResidentDiscovery,readDisposableNativeAgedTransfer,writeDisposableNativeAgedTransfer,type DisposableNativeAgedTransferPin} from './disposable-native-aged-transfer.js';
+import {appendDisposableNativeSpeech} from './disposable-native-addressed-speech.js';
+import {advanceDisposableNativeAgedSourceFlow,advanceDisposableNativeAgedTransfer,assertDisposableNativeAgedTransferStorage,isDisposableNativeAgedTransferPin,hasDisposableNativeAgedTransfer,type Eating,readDisposableNativeAgedTransfer,writeDisposableNativeAgedTransfer,type DisposableNativeAgedTransferPin} from './disposable-native-aged-transfer.js';
 import {assertDisposableRulesSavePath,guardDisposableRulesSaveCommit,readDisposableRulesSaveMarker,type DisposableRulesSaveAuthority} from './disposable-native-rules-save.js';
-import {canInstallEmptyOrdinaryAgedGround,assertOrdinaryAgedGroundStartup,advanceOrdinaryNativeEmptyGround,pinOrdinaryAgedGround,readOwnedEmptyGround,type OrdinaryAgedGroundPin} from './valley-spirit-ordinary-aged-ground.js';
+import {advanceOrdinaryNativeEmptyGround,pinOrdinaryAgedGround,type OrdinaryAgedGroundPin} from './valley-spirit-ordinary-aged-ground.js';
 import {runtimeOwnershipAnchor,type RuntimeOwnership} from './runtime-lock.js';
-import {readValleySpiritWeatherPermission} from './valley-spirit-permissions.js';
-import {inspectRulesAgedFruitBasis,unavailableAgedRulesPreflight} from './valley-spirit-rules-aged-preflight.js';
-import type {openRulesGeographyQueue,RulesGeographyQueueOptions} from './valley-spirit-rules-geography-queue.js';
-import {openRulesNativeMultiFruitLease,type RulesNativeMultiFruitPin,advanceRulesNativeFruitLot,appendRulesNativeFruitRenewal,consumeRulesNativeFruitLot,pinRulesNativeFruitRenewal,readRulesNativeFruitLot,readRulesNativeFruitRenewal,type RulesNativeFruitRenewalPin} from './valley-spirit-rules-fruit-renewal.js';
+import {openRulesNativeMultiFruitLease,type RulesNativeMultiFruitPin,advanceRulesNativeFruitLot,appendRulesNativeFruitRenewal,pinRulesNativeFruitRenewal,type RulesNativeFruitRenewalPin} from './valley-spirit-rules-fruit-renewal.js';
 import {appendFormalAddressedSpeech,readFormalAddressedSpeech} from './valley-spirit-formal-speech-custody.js';
 import {appendFormalAppointmentChoices,readFormalAppointmentChoice} from './valley-spirit-formal-choice-custody.js';
 import {nativeFormalAppointmentChoice} from '../world/social-appointments.js';
 import {appendNativeMvpMealCustodyV2,openOrdinaryNativeMealLease,readNativeMvpMealV2Receipt,type OrdinaryNativeMealOptions,type ValleySpiritMvpMealWitness} from './valley-spirit-meal-custody.js';
 import {readMvpMealFact} from '../shared/mvp-meals.js';
-import {assertAgedBirthSqlAuthority,advanceSealedAgedFruitExpiry,advanceSealedAgedHeldFruitExpiry,advanceSealedAgedHeldFruitMinute,advanceSealedAgedFruitMinute,pickUpSealedAgedFruit,readOwnedSealedAgedHeldFruit,readOwnedSealedAgedHeldFruitExpiry,readOwnedSealedAgedHeldFruitEaten,readOwnedSealedMvpAgedFruitFairness,readOwnedSealedMvpAgedStockFlow,readOwnedSealedAgedBirthReceipt,readOwnedSealedAgedFruitDiscovery,readOwnedSealedAgedFruitExpiry,readOwnedSealedAgedFruitSight,readSealedAgedBirthArchive,rejectSealedAgedBirthOnGenericPath,
- sameAgedBirthProofs,writeSealedAgedBirth,type AgedBirthProofs} from './valley-spirit-aged-birth-archive.js';
-import {makeAgedBirthExecutionTerms,makeAgedBirthReviewTerms,verifiesAgedBirthExecution,verifiesAgedBirthReview} from './valley-spirit-aged-birth-review.js';
-import {agedG1ReviewTerms,agedG1RevokeTerms,advanceAgedG1ReviewEpoch,initializeAgedG1ReviewEpoch,
+import {assertAgedBirthSqlAuthority,readOwnedSealedAgedHeldFruit,readOwnedSealedAgedHeldFruitExpiry,readOwnedSealedAgedHeldFruitEaten,readOwnedSealedMvpAgedFruitFairness,readOwnedSealedMvpAgedStockFlow,readOwnedSealedAgedBirthReceipt,readOwnedSealedAgedFruitDiscovery,readOwnedSealedAgedFruitExpiry,readOwnedSealedAgedFruitSight,rejectSealedAgedBirthOnGenericPath} from './valley-spirit-aged-birth-archive.js';
+import {makeAgedBirthExecutionTerms,makeAgedBirthReviewTerms,verifiesAgedBirthReview} from './valley-spirit-aged-birth-review.js';
+import {agedG1ReviewTerms,initializeAgedG1ReviewEpoch,
  readAgedG1ReviewEpoch,verifiesAgedG1Review} from './valley-spirit-aged-g1-review.js';
 import {buildSealedMvpAgedG1Basis} from './valley-spirit-aged-g1.js';
 import {makeSealedAgedPlacementTerms,sealedAgedPlacementAgeDigest,sealedAgedPlacementScope,verifiesSealedAgedPlacementEncoding} from './valley-spirit-aged-placement-terms.js';
@@ -43,23 +28,17 @@ import {projectSealedMvpFairness} from './valley-spirit-mvp-fairness-read.js';
 import {ValleySpiritShadowQueue} from './valley-spirit-shadow-queue.js';
 import {minuteToClimateUs} from '../world/mvp-climate.js';
 import {makeSealedMvpSourceAgeTerms,verifySealedMvpSourceAge} from './valley-spirit-mvp-source-age.js';
-import {readCurrentSealedMvpSourceCommitment,readCurrentSealedMvpSourceCredit,writeSealedMvpSourceCredit} from './valley-spirit-mvp-source-credit.js';
-import {isAtomicNativeAddressedSpeechMinute,isAtomicNativeMealMinute,readAtomicNativeShelterEntries,readAtomicNativeRulesRenewal,isSameSaveNativeWeatherMinute,prepareSealedMvpAdjacentMinute,prepareSealedMvpEcologyMinute,prepareSealedMvpFruitCreditMinute} from './godot-mvp.js';
+import {readCurrentSealedMvpSourceCommitment,readCurrentSealedMvpSourceCredit} from './valley-spirit-mvp-source-credit.js';
+import {isAtomicNativeAddressedSpeechMinute,isAtomicNativeMealMinute,readAtomicNativeShelterEntries,readAtomicNativeRulesRenewal,isSameSaveNativeWeatherMinute} from './godot-mvp.js';
 import {appendNativeWeatherCredit,nativeWeatherHourTransition} from './valley-spirit-weather-credit.js';
 import {probeMvpFallenFruitAdjacentEngineEdge} from './valley-spirit-mvp-fallen-fruit-approach.js';
-import {appendFormalDueIntent,formalDueCurrent,formalDueInputs,makeFormalDueCheckpoint,prepareFormalDueIntent,
- readFormalDueRows,writeFormalDueCheckpoint,type FormalDueCheckpoint,type FormalDueIntent} from './valley-spirit-formal-due.js';
-import {appendFormalShadowPermission,appendFormalShadowProposal,formalShadowApprovalBasis,formalShadowScope,initializeFormalShadowCustody,makeFormalShadowProposal,
- readFormalShadowRows,verifyFormalShadowPermission,type FormalShadowProposal} from './valley-spirit-formal-shadow-custody.js';
-import {readFormalRainShadowBasis} from './valley-spirit-formal-eligibility.js';
+import {formalDueCurrent,readFormalDueRows} from './valley-spirit-formal-due.js';
+import {formalShadowApprovalBasis,formalShadowScope,initializeFormalShadowCustody,readFormalShadowRows} from './valley-spirit-formal-shadow-custody.js';
 import {projectCommittedFormalBerryFairness} from './valley-spirit-formal-berry-fairness.js';
-import {completeDeveloperFormalBerryPickup} from './valley-spirit-formal-berry-pickup.js';
-import {DAY} from '../world/time.js';
 import {projectDeveloperFormalBerryDiscovery} from './valley-spirit-formal-berry-discovery.js';
-import {draftFormalBerryGround,validateFormalBerryDetachedLedger} from './valley-spirit-formal-berry-draft.js';
-import {BRIDGED_FORMAL_BERRY_APPROVAL,DUE_FORMAL_BERRY_APPROVAL,FORMAL_BERRY_EFFECT_SCHEMA,assertFormalBerryMirrorHeader,formalBerryEffectAnchor,formalBerryFixtureScope,
- verifyFormalBerrySignedApproval,pinFormalGroundBerryFoodBirth,type FormalBerryFixtureAnchor,type FormalBerryFixtureEffect} from './valley-spirit-formal-berry-authority.js';
-import {assertFormalRainProvenanceCommit,emptyFormalRainProvenance,forgetFormalRainStep} from '../world/formal-rain-provenance.js';
+import {validateFormalBerryDetachedLedger} from './valley-spirit-formal-berry-draft.js';
+import {FORMAL_BERRY_EFFECT_SCHEMA,assertFormalBerryMirrorHeader,formalBerryFixtureScope,type FormalBerryFixtureEffect} from './valley-spirit-formal-berry-authority.js';
+import {assertFormalRainProvenanceCommit,forgetFormalRainStep} from '../world/formal-rain-provenance.js';
 import {appendValleySpiritFormalArrivalCustody,readValleySpiritFormalArrivalCustody,verifyValleySpiritFormalArrivalCustody,type ValleySpiritFormalArrivalReceipt} from './valley-spirit-formal-arrival-custody.js';
 import {formalAddressedSpeechProof,type AddressedSpeechObservation} from '../world/addressed-speech.js';
 import {appendValleySpiritSpeechCustody,readValleySpiritSpeechCustody,verifyValleySpiritSpeechCustody} from './valley-spirit-speech-custody.js';
@@ -70,8 +49,7 @@ import {assertSeasonalKnowledgeAdvance} from '../world/mvp-seasonal-knowledge.js
 import {rejectMvpClimateForModels} from '../world/mvp-climate-state.js';
 import {assertMvpRainProvenanceAdvance} from '../world/mvp-rain-provenance.js';
 import {assertMvpSpiritEffectsAdvance,projectMvpSpiritActiveGround,validMvpSpiritFixtureCapacity} from '../world/mvp-spirit-effects.js';
-import {assertMvpFallenFruitFixtureTransition,planMvpFallenFruitFixtureStep,
- type MvpFallenFruitFixtureOperation,type MvpFallenFruitFixtureResult} from './valley-spirit-resident-fruit-fixture.js';
+import {assertMvpFallenFruitFixtureTransition} from './valley-spirit-resident-fruit-fixture.js';
 import {inspectMvpGroundFruitPlacement,type MvpGroundFruitCapacity} from '../world/mvp-ground-fruit.js';
 import type {Biography,HistoryPage,HistoryQuery} from '../shared/history.js';
 import {normalizeHistory,historyKey,readHistoryCursor,makeHistoryCursor} from './history-query.js';
@@ -84,7 +62,7 @@ import type {World,WorldEvent,Resource} from '../shared/types.js';
 import {AtomicDailySnapshots} from './acceptance-daily-store.js';
 import type {DailySnapshotConfig} from './acceptance-daily-snapshots.js';
 import {attachReceiptHistory} from '../world/receipts.js';
-import {assertDeveloperMvpEffectArchive,assertWorldCompatibility,assertStagedDisposableEatingCompatibility,assertStagedOriginalOutdoorCompatibility,decodeExactOrdinaryDevelopmentV3World,decodeExactDisposableSavedWorld,decodeSavedWorld,preflightWorldSave} from './save-preflight.js';
+import {assertDeveloperMvpEffectArchive,assertWorldCompatibility,assertStagedDisposableEatingCompatibility,decodeExactOrdinaryDevelopmentV3World,decodeExactDisposableSavedWorld,decodeSavedWorld,preflightWorldSave} from './save-preflight.js';
 import {claimDeveloperMvpSpiritFixtureOwner,isDeveloperMvpSpiritFixtureOwner,type DeveloperMvpSpiritFixtureOwner} from './valley-spirit-fixture-files.js';
 function decodeAgedBirthPredecessor(state:Uint8Array):World {
  return decodeSavedWorld(state,true) as unknown as World;
@@ -116,9 +94,6 @@ export function readSealedMvpAgedHeldFruitExpiry(owner:DeveloperMvpSpiritFixture
 export function readSealedMvpAgedHeldFruitEaten(owner:DeveloperMvpSpiritFixtureOwner,worldId:string,residentId:string){
  return readOwnedSealedAgedHeldFruitEaten(owner,decodeAgedBirthPredecessor,worldId,residentId);
 }
-type FormalArmedWindow=Readonly<{worldId:string;notBefore:number;expiresAt:number}>;
-type FormalShadowArm=FormalArmedWindow&Readonly<{permissionVersion:number;permissionDigest:string}>;
-const formalShadowGrantDigest=(permission:unknown)=>createHash('sha256').update(JSON.stringify(permission)).digest('hex');
 export interface AppendedHistory {
  events: WorldEvent[];
  processed: string[];
@@ -138,8 +113,6 @@ export function workingEvents(world:World):WorldEvent[]{
 }
 
 /** One durable commit contains the entire fact-state and its event ledger. */
-type OrdinaryMenu=NonNullable<ReturnType<typeof buildOrdinaryMultiCandidatePreview>>;
-const selectionHeads=new WeakMap<OrdinaryMenu,Readonly<{owner:WorldStore;head:OrdinarySelectionIntentHead}>>();
 export class WorldStore {
  private db:DatabaseSync;
  private dailySnapshots?:AtomicDailySnapshots;
@@ -160,7 +133,6 @@ export class WorldStore {
  readonly #ordinaryFreshGenesis?:OrdinaryFreshGenesisLease;
  readonly #ordinaryG2DevelopmentOrigin?:OrdinaryG2DevelopmentOrigin;
  private readonly nativeMultiFruit?:ReturnType<typeof openRulesNativeMultiFruitLease>;
- readonly #nativeMultiOwner?:RuntimeOwnership;
  private readonly nativeRulesFruitRenewal:RulesNativeFruitRenewalPin|null;
  private readonly allowFormalRainProvenance:boolean;
  private readonly formalAppointmentChoiceCustody:boolean;
@@ -172,8 +144,6 @@ export class WorldStore {
  readonly #formalDualWeatherOwner?:DeveloperMvpSpiritFixtureOwner;
  private agedG1ObservedEpoch:number|undefined;
  private agedG1EpochIsolated=false;
- private armedFormalDue:FormalDueIntent|undefined;
- private armedFormalShadow:FormalShadowArm|undefined;
  constructor(path:string,options:{ordinaryFreshGenesis?:OrdinaryFreshGenesisLease;formalRainProvenance?:true;formalAppointmentChoiceCustody?:true;formalAddressedSpeechCustody?:true;dailySnapshots?:DailySnapshotConfig;allowMvpClimate?:boolean;seasonalModel?:true;mvpSpiritEffectFixture?:MvpGroundFruitCapacity;developerSpiritFixtureOwner?:DeveloperMvpSpiritFixtureOwner;nativeWeatherCredit?:true;nativeRulesFruitRenewal?:RulesNativeFruitRenewalPin;nativeMultiFruit?:Readonly<{owner:RuntimeOwnership;pin:RulesNativeMultiFruitPin}>;ordinaryG2DevelopmentOrigin?:OrdinaryG2DevelopmentOrigin;ordinaryG2V3?:OrdinaryDevelopmentV3Pin;nativeEmptyGround?:Readonly<{owner:RuntimeOwnership;pin:OrdinaryAgedGroundPin}>;sealedAgedBirthExecution?:true;privateDisposableSave?:DisposableRulesSaveAuthority;disposableAgedTransfer?:DisposableNativeAgedTransferPin;ordinaryNativeMeal?:Readonly<{owner:RuntimeOwnership;pin:OrdinaryNativeMealOptions}>;ordinaryNativeSpeech?:Readonly<{owner:RuntimeOwnership;pin:OrdinaryNativeSpeechOptions}>;ordinaryNativeShelter?:Readonly<{owner:RuntimeOwnership;pin:OrdinaryNativeShelterOptions}>}={}){
   this.allowMvpClimate=options.allowMvpClimate===true;
   if(options.ordinaryFreshGenesis!==undefined){
@@ -234,7 +204,6 @@ export class WorldStore {
       options.privateDisposableSave||options.disposableAgedTransfer||options.dailySnapshots||options.nativeWeatherCredit||
       options.ordinaryNativeMeal||options.ordinaryNativeSpeech||options.ordinaryNativeShelter||options.sealedAgedBirthExecution)
     throw Error('ordinary_multi_fruit_scope');
-   this.#nativeMultiOwner=options.nativeMultiFruit.owner;
    this.nativeMultiFruit=openRulesNativeMultiFruitLease(options.nativeMultiFruit.owner,path,options.nativeMultiFruit.pin);
   }
   this.sealedAgedBirthExecution=options.sealedAgedBirthExecution===true;
@@ -463,13 +432,6 @@ export class WorldStore {
   }
   return gzipSync(JSON.stringify({...state,ledgerVersion:1,terrainKey,resourceCount:persistedResources.length,resourceChanges}),{level:1});
  }
- /** Explicit internal developer adoption; initial rain has no observed start. */
- adoptFormalRainProvenance(worldId:string):boolean {
-  if(!this.allowFormalRainProvenance)return false;
-  const w=this.load();
-  if(!w||w.id!==worldId||w.mode!=='formal'||w.formalRainProvenance)return false;
-  const before=w.revision++;w.formalRainProvenance=emptyFormalRainProvenance(w);this.commit(w,before);return true;
- }
  /** Internal same-head read for formal shadow analysis; no external route. */
  readCommittedFormalRainHead(worldId:string,id:string){
   if(!this.allowFormalRainProvenance)return null;
@@ -522,81 +484,6 @@ export class WorldStore {
   if(!owner?.formalShadowKeyPem)return null;
   owner.assertOwned();this.assertDeveloperSpiritSeal();return formalShadowScope(owner);
  }
- recordDeveloperFormalShadowPermission(input:unknown){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner?.formalShadowKeyPem)return {status:'disabled'} as const;
-  let grant:unknown;
-  try{grant=structuredClone(input);}catch{return {status:'denied'} as const;}
-  if(!verifyFormalShadowPermission(grant,owner))return {status:'denied'} as const;
-  owner.assertOwned();this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const w=this.readWorld(false,false),t=grant.terms;
-   if(!w||w.id!==t.worldId||t.startsAt>w.minute||w.minute>=t.expiresAt||
-    (t.decision==='allow'&&!w.formalRainProvenance?.closed.some(e=>e.episodeId===t.episodeId))){
-    this.db.exec('COMMIT');return {status:'denied'} as const;
-   }
-   const rows=readFormalShadowRows(this.db,owner,w);
-   if(t.version!==rows.length+1){this.db.exec('COMMIT');return {status:'denied'} as const;}
-   appendFormalShadowPermission(this.db,grant);
-   this.db.exec('COMMIT');return {status:'recorded' as const,version:t.version};
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
- /** In-memory one-shot only. Arming never installs permission or schedules an effect. */
- armDeveloperFormalShadowProposal(worldId:string,permissionVersion:number,notBefore:number,expiresAt:number):boolean{
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner?.formalShadowKeyPem||this.armedFormalShadow||!/^valley-formal-[a-zA-Z0-9_-]{1,180}$/u.test(worldId)||
-   !Number.isSafeInteger(permissionVersion)||permissionVersion<1||!Number.isFinite(notBefore)||!Number.isFinite(expiresAt)||
-   notBefore>=expiresAt)return false;
-  try{
-   owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false);
-    const row=w?.id===worldId?readFormalShadowRows(this.db,owner,w).at(-1):undefined;
-    const t=row?.permission.terms,episode=w?.formalRainProvenance?.closed.at(-1);
-    const arm=w&&t&&t.decision==='allow'&&t.version===permissionVersion&&!row!.proposal&&
-     !w.clock.paused&&w.weather==='sun'&&!w.formalRainProvenance?.open&&episode?.episodeId===t.episodeId&&
-     w.minute>=t.startsAt&&w.minute<notBefore&&expiresAt<=t.expiresAt&&expiresAt<=episode.closedMinute+t.maxAgeGameMinutes?
-     Object.freeze({worldId,permissionVersion,notBefore,expiresAt,permissionDigest:formalShadowGrantDigest(row!.permission)}):undefined;
-    owner.assertOwned();this.db.exec('COMMIT');
-    if(!arm)return false;
-    this.armedFormalShadow=arm;return true;
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return false;}
- }
- /** Number-only offline selection: always option 1 from the freshly
-  * validated, independently signed menu. Never requests an actual effect. */
- stepDeveloperFormalShadowProposal(worldId:string){
-  return this.proposeFormalShadow(worldId);
- }
- private proposeFormalShadow(worldId:string,expected?:Readonly<{headRevision:number;headMinute:number;arm:FormalShadowArm}>){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner?.formalShadowKeyPem)return {status:'disabled'} as const;
-  const no={status:'no_proposal'} as const;
-  owner.assertOwned();if(expected)this.assertDeveloperSpiritSeal();
-  this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const w=this.readWorld(false,false);
-   if(!w||w.id!==worldId||expected&&(expected.headMinute!==w.minute||expected.headRevision!==w.revision)){this.db.exec('COMMIT');return no;}
-   const rows=readFormalShadowRows(this.db,owner,w),head=rows.at(-1),terms=head?.permission.terms;
-   if(!terms||terms.decision!=='allow'||head.proposal||w.minute<terms.startsAt||w.minute>=terms.expiresAt||
-    expected&&(terms.version!==expected.arm.permissionVersion||formalShadowGrantDigest(head.permission)!==expected.arm.permissionDigest||
-      w.minute<expected.arm.notBefore||w.minute>=expected.arm.expiresAt)){
-    this.db.exec('COMMIT');return no;
-   }
-   const prior=rows.filter(r=>r.proposal).at(-1)?.proposal;
-   if(prior&&w.minute<prior.atMinute+prior.cooldownGameMinutes){this.db.exec('COMMIT');return no;}
-   const basis=readFormalRainShadowBasis(this,{scope:'formal-rain-geography-shadow-only',enabled:true,
-    worldId,episodeId:terms.episodeId,maxAgeGameMinutes:terms.maxAgeGameMinutes,sites:terms.sites});
-   if(basis.status!=='geography_only'||basis.revision!==w.revision||basis.atMinute!==w.minute||
-    w.minute>=basis.head.episode.closedMinute+terms.maxAgeGameMinutes){this.db.exec('COMMIT');return no;}
-   const numbered=basis.offers.map(offer=>makeFormalShadowProposal(terms,w,offer,basis.head.episode))
-    .filter(p=>!rows.some(r=>r.proposal?.opportunityId===p.opportunityId));
-   const choice=1,proposal=numbered[choice-1];
-   if(!proposal){this.db.exec('COMMIT');return no;}
-   appendFormalShadowProposal(this.db,proposal);
-   this.db.exec('COMMIT');return {status:'proposed' as const,proposal};
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
  readDeveloperFormalShadowProposals(worldId:string){
   const owner=this.developerSpiritFixtureOwner;
   if(!owner?.formalShadowKeyPem)return {status:'disabled'} as const;
@@ -617,31 +504,6 @@ export class WorldStore {
    }catch(error){this.db.exec('ROLLBACK');throw error;}
   }catch{return {status:'unavailable'} as const;}
  }
- /** An intent is not an approval or a reservation. No world data is
-  * written by either the intent or checkpoint operations. */
- recordDeveloperFormalDueIntent(worldId:string,input:unknown){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner?.formalShadowKeyPem)return {status:'disabled'} as const;
-  let request:unknown;
-  try{request=structuredClone(input);}catch{return {status:'denied'} as const;}
-  if(!formalDueInputs(request))return {status:'denied'} as const;
-  owner.assertOwned();this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const w=this.readWorld(false,false);
-   if(!w||w.id!==worldId){this.db.exec('COMMIT');return {status:'denied'} as const;}
-   const shadow=readFormalShadowRows(this.db,owner,w),intent=prepareFormalDueIntent(w,shadow.at(-1),request);
-   if(!intent||this.readFormalBerryArchive(w).some(e=>e.receipt.draftId===intent.opportunityId)){
-    this.db.exec('COMMIT');return {status:'denied'} as const;
-   }
-   const prior=readFormalDueRows(this.db,w,shadow).find(r=>r.intent.id===intent.id);
-   if(prior){
-    this.db.exec('COMMIT');return JSON.stringify(prior.intent)===JSON.stringify(intent)?
-     {status:'recorded' as const,replay:true,intent:prior.intent}:{status:'denied' as const};
-   }
-   appendFormalDueIntent(this.db,intent);
-   this.db.exec('COMMIT');return {status:'recorded' as const,replay:false,intent};
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
  readDeveloperFormalDueIntent(worldId:string,id:string){
   const owner=this.developerSpiritFixtureOwner;
   if(!owner?.formalShadowKeyPem)return {status:'disabled'} as const;
@@ -657,58 +519,6 @@ export class WorldStore {
    }catch(error){this.db.exec('ROLLBACK');throw error;}
   }catch{return {status:'unavailable'} as const;}
  }
- /** This handle may arm one pre-existing, still pending, signed-review
-  * schedule. No startup recovery or world mutation is done by arming. */
- armDeveloperFormalDueCheckpoint(worldId:string,id:string):boolean{
-  if(!this.developerSpiritFixtureOwner?.formalShadowKeyPem||!/^valley-formal-[a-zA-Z0-9_-]{1,180}$/u.test(worldId)||
-   !/^formal-due:[a-f0-9]{64}$/u.test(id)||this.armedFormalDue)return false;
-  try{
-   const info=this.readDeveloperFormalDueIntent(worldId,id);
-   if(info.status!=='pending'||info.lastCheckpoint||info.intent.worldId!==worldId||info.intent.id!==id)return false;
-   this.armedFormalDue=Object.freeze({...info.intent});
-   return true;
-  }catch{return false;}
- }
- /** Revalidate from the actual current formal head under one SQLite lock.
-  * Returns evidence only. Even a successful checkpoint cannot execute v3. */
- stepDeveloperFormalDueCheckpoint(worldId:string,id:string){
-  return this.checkpointFormalDue(worldId,id);
- }
- private checkpointFormalDue(worldId:string,id:string,expected?:Readonly<{headRevision:number;headMinute:number;intent:FormalDueIntent}>){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner?.formalShadowKeyPem)return {status:'disabled'} as const;
-  owner.assertOwned();this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const w=this.readWorld(false,false);
-   if(!w||w.id!==worldId||expected&&(expected.headRevision!==w.revision||expected.headMinute!==w.minute)){this.db.exec('COMMIT');return {status:'unavailable'} as const;}
-   const shadow=readFormalShadowRows(this.db,owner,w),current=shadow.at(-1);
-   const row=readFormalDueRows(this.db,w,shadow).find(r=>r.intent.id===id);
-   if(!row||expected&&(JSON.stringify(row.intent)!==JSON.stringify(expected.intent)||row.checkpoint)){this.db.exec('COMMIT');return {status:'unavailable'} as const;}
-   const effects=this.readFormalBerryArchive(w),state=formalDueCurrent(w,row.intent,current,effects);
-   if(state!=='due'){this.db.exec('COMMIT');return {status:state} as const;}
-   const p=current!.proposal!,review=current!.permission.terms;
-   const planned=draftFormalBerryGround(this,{scope:'formal-berry-detached-draft',enabled:true,capacity:owner.capacity,
-    geography:{scope:'formal-rain-geography-shadow-only',enabled:true,worldId:w.id,episodeId:p.episodeId,
-     maxAgeGameMinutes:review.maxAgeGameMinutes,sites:[{sourceId:p.sourceId,target:p.target}]}},{
-    schemaVersion:1,worldId:w.id,rainAdoptedMinute:w.formalRainProvenance!.adoptedMinute,capacity:owner.capacity,
-    drafts:effects.map(e=>e.receipt),
-   });
-   if(planned.status!=='draft_only'||planned.expectedWorldRevision!==w.revision||planned.receipt.placedMinute!==w.minute||
-    planned.receipt.draftId!==row.intent.opportunityId||planned.receipt.rain.startedMinute!==p.rainStartedAt||
-    planned.receipt.rain.closedMinute!==p.rainClosedAt){
-    this.db.exec('COMMIT');return {status:planned.status==='capacity'?'capacity':'blocked'} as const;
-   }
-   const food=pinFormalGroundBerryFoodBirth(w,planned.receipt);
-   if(!food){this.db.exec('COMMIT');return {status:'blocked'} as const;}
-   const checkpoint=makeFormalDueCheckpoint(row.intent,planned.receipt,food,owner.capacity);
-   const replay=JSON.stringify(checkpoint)===JSON.stringify(row.checkpoint);
-   if(!replay&&row.checkpoint?.atRevision===checkpoint.atRevision){
-    this.db.exec('COMMIT');return {status:'blocked'} as const;
-   }
-   if(!replay)writeFormalDueCheckpoint(this.db,checkpoint);
-   this.db.exec('COMMIT');return {status:'checkpoint' as const,replay,checkpoint};
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
  /** Explicit private resident projection; reads only committed ground. */
  readDeveloperFormalBerryDiscovery(worldId:string,residentId:string){
   const owner=this.developerSpiritFixtureOwner;
@@ -719,141 +529,12 @@ export class WorldStore {
    return projectDeveloperFormalBerryDiscovery(world,this.readFormalBerryArchive(world),residentId);
   }catch{return [];}
  }
- /** Safe developer-only step, not an actor-addressed transfer endpoint.
-  * Recompute a resident's private choice from the locked authoritative head. */
- stepDeveloperFormalBerryPickup(worldId:string){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner?.formalApprovalKeyPem)return {status:'disabled'} as const;
-  owner.assertOwned();
-  this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const w=this.readWorld(false,false);
-   if(!w||w.id!==worldId){this.db.exec('COMMIT');return {status:'no_pickup'} as const;}
-   const rows=this.readFormalBerryArchive(w),draft=structuredClone(w),planned=completeDeveloperFormalBerryPickup(draft,rows);
-   const arrivalBefore=new Set(w.events.filter(e=>Object.hasOwn(e,'socialAppointmentArrival')).map(e=>e.id));
-   if(!planned||draft.events.some(e=>Object.hasOwn(e,'socialAppointmentArrival')&&!arrivalBefore.has(e.id))){
-    // The private roll-forward is not an alternative to formal arrival custody.
-    this.db.exec('ROLLBACK');return {status:'no_pickup'} as const;
-   }
-   const {effect,pickup,previousInventory}=planned,anchor=formalBerryEffectAnchor(
-    rows.map(row=>row.receipt.draftId===effect.receipt.draftId?effect:row));
-   draft.formalBerryFixtureAnchor=anchor;
-   this.assertWritable(draft);
-   const update=this.db.prepare('UPDATE formal_berry_fixture_effects SET body=? WHERE draft_id=? AND approval_id=?')
-    .run(JSON.stringify(effect),effect.receipt.draftId,effect.approval.terms.approvalId);
-   if(update.changes!==1)throw Error('formal_berry_fixture_pickup_stock_changed');
-   this.writeCommit(draft,w.revision,undefined,undefined,undefined,anchor);
-   const after=this.readWorld(false,false),food=effect.foodBirth!;
-   const exactLot=(world:World)=>world.food?.lots['person:'+pickup.residentId]?.berry?.find(l=>
-    l.definition===food.definition&&l.producedAt===food.producedAt&&l.expiresAt===food.expiresAt)?.quantity??0;
-   if(!after||after.revision!==draft.revision||JSON.stringify(after.formalBerryFixtureAnchor)!==JSON.stringify(anchor)||
-    after.residents.find(r=>r.id===pickup.residentId)?.inventory.berry!==previousInventory+1||
-    exactLot(after)!==exactLot(draft)||exactLot(after)<1)
-    throw Error('formal_berry_fixture_pickup_commit_mismatch');
-   this.db.exec('COMMIT');forgetFormalRainStep(draft);return {status:'picked' as const,receipt:structuredClone(pickup)};
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
  formalBerryFixtureApprovalScope():string|null {
   const owner=this.developerSpiritFixtureOwner;
   if(!owner?.formalApprovalKeyPem)return null;
   owner.assertOwned();this.assertDeveloperSpiritSeal();return formalBerryFixtureScope(owner);
  }
- /** Sole write authority. Caller can supply only signed pinned terms, never
-  * a detached draft, DTO result, capacity, or transaction callback. */
- runDeveloperFormalBerryFixture(input:unknown) {
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner?.formalApprovalKeyPem)return {status:'disabled'} as const;
-  let approval:unknown;
-  try{approval=structuredClone(input);}catch{return {status:'denied'} as const;}
-  if(!verifyFormalBerrySignedApproval(approval,owner))return {status:'denied'} as const;
-  owner.assertOwned();
-  this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const w=this.readWorld(false,false),terms=approval.terms;
-   if(!w||w.id!==terms.worldId)throw Error('formal_berry_fixture_wrong_world');
-   const rows=this.readFormalBerryArchive(w),prior=rows.find(row=>row.approval.terms.approvalId===terms.approvalId);
-   if(prior){
-    const identical=prior.approval.signature===approval.signature;
-    this.db.exec('COMMIT');
-    return identical?{status:'committed' as const,replay:true,effect:structuredClone(prior)}:{status:'denied' as const};
-   }
-   if(!w.formalRainProvenance||w.revision!==terms.revision||w.clock.paused||
-    w.minute<terms.firstMinute||w.minute>=terms.expiresMinute){
-    this.db.exec('COMMIT');return {status:'denied'} as const;
-   }
-   let reviewedProposal:FormalShadowProposal|undefined;
-   let due: {intent:FormalDueIntent;checkpoint:FormalDueCheckpoint}|undefined;
-   if(owner.formalShadowKeyPem){
-    // Existing v3 remains exact-head only. A due signature is a distinct
-    // schema and cannot skip the live, persisted intent/checkpoint.
-    const delayed=terms.schema===DUE_FORMAL_BERRY_APPROVAL;
-    if(!delayed&&terms.schema!==BRIDGED_FORMAL_BERRY_APPROVAL){this.db.exec('COMMIT');return {status:'denied'} as const;}
-    try{
-     const shadowRows=readFormalShadowRows(this.db,owner,w),shadow=shadowRows.at(-1);
-     const proposal=shadow?.proposal,review=shadow?.permission.terms;
-     if(!shadow||!proposal||!review||review.decision!=='allow'||w.minute<review.startsAt||
-      w.minute>=proposal.expiresAt||proposal.permissionVersion!==review.version||terms.shadowPermissionVersion!==review.version||
-      proposal.proposalId!==terms.shadowProposalId||formalShadowApprovalBasis(shadow)!==terms.shadowBasisDigest||
-      proposal.worldId!==terms.worldId||proposal.episodeId!==terms.episodeId||proposal.sourceId!==terms.sourceId||
-      proposal.target.x!==terms.target.x||proposal.target.y!==terms.target.y||
-      terms.maxAgeGameMinutes!==review.maxAgeGameMinutes||terms.firstMinute<proposal.atMinute||
-      terms.expiresMinute>proposal.expiresAt){
-      this.db.exec('COMMIT');return {status:'denied'} as const;
-     }
-     if(delayed){
-      const slot=readFormalDueRows(this.db,w,shadowRows).find(r=>r.intent.id===terms.scheduleId),checkpoint=slot?.checkpoint;
-      if(!slot||!checkpoint||formalDueCurrent(w,slot.intent,shadow,rows)!=='due'||
-       slot.intent.proposalId!==proposal.proposalId||slot.intent.shadowBasisDigest!==terms.shadowBasisDigest||
-       checkpoint.evidenceDigest!==terms.checkpointEvidenceDigest||checkpoint.atRevision!==w.revision||
-       checkpoint.atMinute!==w.minute||terms.firstMinute!==w.minute||terms.expiresMinute>slot.intent.expiresAt){
-       this.db.exec('COMMIT');return {status:'denied'} as const;
-      }
-      due={intent:slot.intent,checkpoint};
-     }else if(proposal.atRevision!==terms.revision||proposal.atMinute!==w.minute){
-      this.db.exec('COMMIT');return {status:'denied'} as const;
-     }
-     reviewedProposal=proposal;
-    }catch{/* unreadable shadow/due custody disables new effects, not old receipts */
-     this.db.exec('COMMIT');return {status:'denied'} as const;
-    }
-   }
-   const planned=draftFormalBerryGround(this,{scope:'formal-berry-detached-draft',enabled:true,capacity:owner.capacity,
-    geography:{scope:'formal-rain-geography-shadow-only',enabled:true,worldId:w.id,episodeId:terms.episodeId,
-     maxAgeGameMinutes:terms.maxAgeGameMinutes,sites:[{sourceId:terms.sourceId,target:terms.target}]}},{
-    schemaVersion:1,worldId:w.id,rainAdoptedMinute:w.formalRainProvenance.adoptedMinute,capacity:owner.capacity,
-    drafts:rows.map(row=>row.receipt),
-   });
-   if(planned.status!=='draft_only'||planned.expectedWorldRevision!==w.revision||planned.receipt.sourceBefore!==terms.sourceBefore||
-    reviewedProposal&&(planned.receipt.draftId!==reviewedProposal.opportunityId||
-     planned.receipt.rain.startedMinute!==reviewedProposal.rainStartedAt||
-     planned.receipt.rain.closedMinute!==reviewedProposal.rainClosedAt)){
-    this.db.exec('COMMIT');return {status:'denied'} as const;
-   }
-   const foodBirth=pinFormalGroundBerryFoodBirth(w,planned.receipt);
-   if(!foodBirth||terms.schema==='sealed-formal-berry-approval/v1'||terms.foodDefinition!==foodBirth.definition||
-    foodBirth.expiresAt!==foodBirth.producedAt+terms.foodLifeDays!*DAY){this.db.exec('COMMIT');return {status:'denied'} as const;}
-   if(due&&JSON.stringify(makeFormalDueCheckpoint(due.intent,planned.receipt,foodBirth,owner.capacity))!==JSON.stringify(due.checkpoint)){
-    this.db.exec('COMMIT');return {status:'denied'} as const;
-   }
-   const draft=structuredClone(w),source=draft.resources.find(r=>r.id===terms.sourceId);
-   if(!source||source.amount!==terms.sourceBefore||!Number.isSafeInteger(w.revision+1))throw Error('formal_berry_fixture_stock_changed');
-   source.amount=planned.receipt.sourceAfter;draft.revision++;
-   const effect:FormalBerryFixtureEffect={approval,receipt:planned.receipt,committedRevision:draft.revision,foodBirth};
-   const anchor=formalBerryEffectAnchor([...rows,effect]);draft.formalBerryFixtureAnchor=anchor;
-   this.assertWritable(draft);
-   this.db.prepare('INSERT INTO formal_berry_fixture_effects (draft_id,approval_id,body) VALUES (?,?,?)')
-    .run(effect.receipt.draftId,terms.approvalId,JSON.stringify(effect));
-   this.writeCommit(draft,w.revision,undefined,undefined,undefined,anchor);
-   const durable=this.readWorld(false,false);
-   if(!durable||durable.id!==w.id||durable.revision!==draft.revision||
-    durable.resources.find(r=>r.id===terms.sourceId)?.amount!==effect.receipt.sourceAfter||
-    JSON.stringify(durable.formalBerryFixtureAnchor)!==JSON.stringify(anchor))
-    throw Error('formal_berry_fixture_commit_mismatch');
-   this.db.exec('COMMIT');
-   return {status:'committed' as const,replay:false,effect:structuredClone(effect)};
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
- private assertWritable(world:World,privateEating?:Eating,originalStep?:NonNullable<ReturnType<typeof prepareOrdinaryDevelopmentV3Minute>>):void {
+ private assertWritable(world:World,privateEating?:Eating):void {
   if(this.#privateDisposableSave&&(world.mode!=='validation'||!world.id.startsWith('godot-mvp-')))throw Error('disposable_native_rules_store_scope');
   this.developerSpiritFixtureOwner?.assertOwned();
   if(this.developerSpiritFixtureOwner?.rulesSpeechWorldId&&world.id!==this.developerSpiritFixtureOwner.rulesSpeechWorldId)
@@ -862,8 +543,6 @@ export class WorldStore {
    throw Error('mvp_rules_private_meal_world');
   if(privateEating&&this.#privateDisposableSave&&this.#disposableAgedTransfer)
    assertStagedDisposableEatingCompatibility(world,privateEating);
-  else if(originalStep&&(originalStep.work||originalStep.hallWork)&&originalStep.draft===world&&this.#ordinaryG2DevelopmentOrigin&&this.#ordinaryG2V3)
-   assertStagedOriginalOutdoorCompatibility(this.db,originalStep);
   else assertWorldCompatibility(world,!!this.mvpSpiritEffectFixture);
   if(this.formalAppointmentChoiceCustody&&world.mode!=='formal')throw Error('formal_appointment_choice_custody_scope');
   if(this.formalAddressedSpeechCustody&&world.mode!=='formal')throw Error('formal_addressed_speech_scope');
@@ -887,30 +566,6 @@ export class WorldStore {
  }
  commit(world:World,previousRevision:number|null,appended?:AppendedHistory,seasonalLedger?:SeasonalLedger):void{
   this.commitTransaction(world,previousRevision,appended,seasonalLedger);
- }
- /** Explicit developer attachment only. The private append shares the exact
-  * world transaction; results escape only after COMMIT succeeds. */
- commitMvpWithAddressedSpeech(world:World,previousRevision:number,proof?:AddressedSpeechObservation):readonly ValleySpiritLifeReceipt[]{
-  if(!this.allowMvpClimate||this.seasonalModel||this.dailySnapshots||world.mode!=='validation')
-   throw Error('mvp_addressed_speech_store_required');
-  return this.commitTransaction(world,previousRevision,undefined,undefined,proof);
- }
- /** Native speech only on the independent socketless disposable profile. */
- commitDisposableNativeSpeech(world:World,previousRevision:number,purpose:DisposableSpeechPurpose,proof?:AddressedSpeechObservation):void{
-  if(!this.#privateDisposableSave||!ownsDisposableSpeechPurpose(purpose,this.#privateDisposableSave)||
-   this.#disposableAgedTransfer||this.nativeEmptyGround||this.nativeRulesFruitRenewal||this.developerSpiritFixtureOwner||!this.allowMvpClimate||this.seasonalModel||world.mode!=='validation')
-   throw Error('disposable_native_speech_store_scope');
-  this.commitTransaction(world,previousRevision,undefined,undefined,proof,undefined,true);
- }
- /** This scope has no public readback, disclosure, or legacy meal writer. */
- commitMvpWithAtomicMealCustody(world:World,previousRevision:number,witnesses:readonly ValleySpiritMvpMealWitness[]):void{
-  if(!this.allowMvpClimate||this.seasonalModel||this.developerSpiritFixtureOwner?.rulesMealWorldId!==world.id||world.mode!=='validation')
-   throw Error('mvp_private_meal_store_required');
-  this.commitTransaction(world,previousRevision,undefined,undefined,undefined,witnesses);
- }
- commitOrdinaryNativeMeals(world:World,previousRevision:number,witnesses:readonly ValleySpiritMvpMealWitness[]){
-  if(!this.#ordinaryNativeMeal||this.#ordinaryNativeMeal.worldId!==world.id)throw Error('ordinary_native_meal_store_scope');
-  this.commitTransaction(world,previousRevision,undefined,undefined,undefined,witnesses);
  }
  readOrdinaryNativeShelterAtHead(world:World){
   if(!this.#ordinaryNativeShelter)return null;
@@ -969,23 +624,10 @@ export class WorldStore {
  private commitTransaction(world:World,previousRevision:number|null,appended?:AppendedHistory,seasonalLedger?:SeasonalLedger,
   proof?:AddressedSpeechObservation,mealWitnesses?:readonly ValleySpiritMvpMealWitness[],disposableSpeech=false):readonly ValleySpiritLifeReceipt[]{
   if(!this.#disposableAgedTransfer)this.assertWritable(world);
-  const due=this.armedFormalDue,shadow=this.armedFormalShadow;
-  const reached=(job:FormalArmedWindow|undefined)=>!!job&&previousRevision!==null&&
-   world.id===job.worldId&&world.mode==='formal'&&world.minute>=job.notBefore;
-  const reachedDue=reached(due),reachedShadow=reached(shadow);
-  let fromMinute:number|undefined;
   let speech:readonly ValleySpiritLifeReceipt[];
   this.db.exec('BEGIN IMMEDIATE');
   try{
    if(this.#ordinaryFreshGenesis)assertInitialOrdinaryFreshGenesisCommit(this.db,this.#ordinaryFreshGenesis,world,previousRevision);
-   if(reachedDue||reachedShadow){
-    // writeCommit independently requires an actual native rain-step witness.
-    try{
-     const before=this.readWorld(false,false);
-     if(before&&before.id===world.id&&before.revision===previousRevision&&before.formalRainProvenance&&
-      !before.clock.paused&&!world.clock.paused&&world.minute===before.minute+1&&world.revision>before.revision)fromMinute=before.minute;
-    }catch{/* Optional triggers cannot veto a valid world transaction. */}
-   }
    let lifecycle;
    if(this.#privateDisposableSave&&hasDisposableNativeAgedTransfer(this.db)){
     const before=this.readWorld(false,false),pin=this.#disposableAgedTransfer;
@@ -1014,19 +656,6 @@ export class WorldStore {
   }catch(error){this.db.exec('ROLLBACK');throw error;}
   forgetFormalRainStep(world);
   if(world.mode==='formal'){this.terrainKeys.add(terrainRevision(world.map));this.separateLedgers.add(world.id);}
-  const crossed=(job:FormalArmedWindow)=>fromMinute!==undefined&&fromMinute<job.notBefore&&world.minute<job.expiresAt;
-  if(due&&reachedDue){
-   this.armedFormalDue=undefined;
-   if(crossed(due))try{
-    this.checkpointFormalDue(world.id,due.id,{headRevision:world.revision,headMinute:world.minute,intent:due});
-   }catch{/* Preserve success of the committed world. */}
-  }
-  if(shadow&&reachedShadow){
-   this.armedFormalShadow=undefined;
-   if(crossed(shadow))try{
-    this.proposeFormalShadow(world.id,{headRevision:world.revision,headMinute:world.minute,arm:shadow});
-   }catch{/* Same isolation as the independent due checkpoint. */}
-  }
   return speech;
  }
  /** Same write and receipt custody for normal and sealed-internal transactions. */
@@ -1249,565 +878,6 @@ export class WorldStore {
   });
  }
  hasMvpSpiritEffectFixture():boolean{return this.mvpSpiritEffectFixture!==undefined;}
- /** Fixture only: re-read and plan under the same synchronous SQLite lock
-  * that validates the dedicated append and writes the authoritative rows. */
- runMvpSpiritEffectFixture<T>(
-  worldId:string,operation:(current:World,capacity:MvpGroundFruitCapacity)=>{result:T;draft?:World},
- ):T {
-  const capacity=this.mvpSpiritEffectFixture;
-  if(!capacity)throw Error('mvp_spirit_fixture_requires_disposable_memory');
-  this.developerSpiritFixtureOwner?.assertOwned();
-  this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const current=this.readWorld(false,false);
-   if(!current||current.id!==worldId||current.mode!=='validation'||!current.mvpClimate?.spiritEffects)
-    throw Error('mvp_spirit_fixture_world_not_adopted');
-   const revision=current.revision,appliedCount=current.mvpClimate.spiritEffects.applied.length;
-   const change=operation(current,capacity);
-   if(change.draft){
-    if(change.draft.id!==worldId||change.draft.mvpClimate?.spiritEffects?.applied.length!==appliedCount+1)
-     throw Error('mvp_spirit_fixture_requires_one_effect');
-    this.assertWritable(change.draft);
-    this.writeCommit(change.draft,revision);
-   }
-   this.db.exec('COMMIT');
-   return change.result;
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
- /** Sealed private evidence only: run one complete native minute, or write
-  * nothing. No expiry policy, reservation, ground effects or public marker. */
- stepDeveloperMvpFruitSourceCredit(worldId:string,sourceId:string){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner||owner.formalApprovalKeyPem)return null;
-  owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const current=this.readWorld(false,false);
-   if(!current||current.id!==worldId){this.db.exec('ROLLBACK');return null;}
-   assertDeveloperMvpEffectArchive(this.db,current);
-   const next=prepareSealedMvpFruitCreditMinute(current,sourceId);
-   if(!next){this.db.exec('ROLLBACK');return null;}
-   const before=new Set(current.events.map(e=>e.id));
-   const appended=next.draft.events.filter(e=>!before.has(e.id));
-   // Do not create unrelated evidence via this narrow route. Those minutes
-   // remain available only to their respective custody writers.
-   if(next.mealWitnesses.length||next.speech?.receipts.length||
-    appended.some(e=>e.speechText!==undefined||e.mvpMeal||e.socialAppointmentArrival||e.mvpFruitFall)){
-    this.db.exec('ROLLBACK');return null;
-   }
-   this.assertWritable(next.draft);
-   this.writeDraftWithCustody(next.draft,current.revision,undefined,undefined,undefined,true);
-   const durable=this.readWorld(false,false);
-   if(!durable)throw Error('sealed_source_credit_missing_world');
-   const receipt=writeSealedMvpSourceCredit(this.db,owner.seal,current,durable,next.witness);
-   this.db.exec('COMMIT');
-   return receipt;
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
- /** Independently reviewed, same-clock, same ordinary world writer;
-  * never installed on normal HTTP options. */
- transactDisposableAgedTransfer(owner:RuntimeOwnership,head:World,pin:RulesGeographyQueueOptions,groundPin:OrdinaryAgedGroundPin,
-  queue:ReturnType<typeof openRulesGeographyQueue>,g1?:unknown,g2?:unknown){
-  const closure=this.#privateDisposableSave,effect=this.#disposableAgedTransfer,native=this.nativeRulesFruitRenewal;
-  if(!closure||!effect||!native||!native.lotShelfLifeGameMinutes||head.clock.paused||
-   native.worldId!==head.id||pin.worldId!==head.id||pin.site.sourceId!==native.sourceId)return null;
-  try{
-   assertDisposableRulesSavePath(closure,owner.database);
-   this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const w=this.readWorld(false,false);
-    if(!w||w.id!==head.id||w.revision!==head.revision||w.minute!==head.minute||w.clock.paused)return null;
-    const old=readDisposableNativeAgedTransfer(this.db,closure,effect,w);
-    if(old){
-     const current=readValleySpiritWeatherPermission(this.db,w.id);
-     return current?.publicWeather&&current.version===old.p.basis.permissionVersion?projectDisposableNativeAgedTransfer(old,w,g1,g2,effect):null;
-    }
-    if(g1===undefined)return null;
-    const lot=readRulesNativeFruitLot(this.db,native,w),ground=readOwnedEmptyGround(this.db,owner,groundPin,w);
-    const grant=readValleySpiritWeatherPermission(this.db,w.id),reviewed=queue.review(w);
-    if(!lot||!ground||!grant?.publicWeather||reviewed.status!=='geography_only'||reviewed.recordedProposal.permissionVersion!==grant.version)return null;
-    const basis=inspectRulesAgedFruitBasis(w,pin,reviewed,lot);
-    if(basis.status!=='blocked')return null;
-    const prepared=prepareDisposableNativeAgedTransfer(effect,w,basis,ground,g1);
-    if(!prepared)return null;
-    if(g2===undefined)return {status:'g2-signing-input' as const,terms:prepared.terms,executionAuthorized:false as const};
-    const birth=makeDisposableNativeAgedBirth(effect,w,prepared,g2,native.sourceId);
-    if(!birth)return null;
-    this.assertWritable(birth.draft);
-    this.writeDraftWithCustody(birth.draft,w.revision);
-    consumeRulesNativeFruitLot(this.db,native,w,birth.draft,lot.lot.id);
-    writeDisposableNativeAgedTransfer(this.db,closure,birth.entry,true);
-    const durable=this.readWorld(false,false);
-    const current=readValleySpiritWeatherPermission(this.db,w.id);
-    if(!durable||!readDisposableNativeAgedTransfer(this.db,closure,effect,durable)||readDisposableRulesSaveMarker(this.db,closure)!==w.id||
-     !current?.publicWeather||current.version!==grant.version||readRulesNativeFruitLot(this.db,native,durable))
-     throw Error('disposable_native_aged_transfer_readback');
-    this.db.exec('COMMIT');
-    return {status:'placed' as const,replay:false as const,receipt:birth.entry.receipt,occupied:1 as const,expiry:null};
-   }finally{if(this.db.isTransaction)this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- private withCurrentDisposableGround<T>(head:GroundDiscoveryHead,requireDisclosureGrant:boolean,project:(e:NonNullable<ReturnType<typeof readDisposableNativeAgedTransfer>>)=>T):T|null{
-  const owner=this.#privateDisposableSave,pin=this.#disposableAgedTransfer;
-  if(!owner||!pin)return null;
-  try{
-   this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false);
-    if(!w||w.clock.paused||w.id!==head.worldId||w.revision!==head.revision||minuteToClimateUs(w.minute)!==head.atUs)return null;
-    const entry=readDisposableNativeAgedTransfer(this.db,owner,pin,w);
-    if(!entry)return null;
-    if(requireDisclosureGrant){
-     const grant=readValleySpiritWeatherPermission(this.db,w.id);
-     if(!grant?.publicWeather||grant.version!==entry.p.basis.permissionVersion)return null;
-    }
-    return project(entry);
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- readDisposableActiveGroundForNativeObservation(head:GroundDiscoveryHead){
-  return this.withCurrentDisposableGround(head,false,e=>projectActiveDisposableGroundForObservation(e,head));
- }
- readDisposableCurrentGroundApproach(head:GroundDiscoveryHead){
-  return this.withCurrentDisposableGround(head,false,projectCurrentDisposableGroundApproach);
- }
- readDisposableNativeGroundPickupEvidence(head:GroundDiscoveryHead){
-  return this.withCurrentDisposableGround(head,false,e=>projectActiveDisposableGroundForPickup(e,head));
- }
- readDisposableHeldForNativeEating(head:GroundDiscoveryHead){
-  return this.withCurrentDisposableGround(head,false,projectDisposableHeldForNativeEating);
- }
- readDisposableResidentGroundDiscovery(head:GroundDiscoveryHead,residentId:string){
-  return this.withCurrentDisposableGround(head,true,e=>projectDisposableGroundResidentDiscovery(e,residentId));
- }
- readDisposableNativeAgedFairness(head:GroundDiscoveryHead){
-  return this.withCurrentDisposableGround(head,true,e=>projectDisposableNativeAgedFairness(e,head))??
-   {status:'unavailable',code:'no-authorized-coherent-native-effect',executionAuthorized:false,productionEnabled:false} as const;
- }
- hasDisposableAgedTransfer(){
-  return !!this.#privateDisposableSave&&hasDisposableNativeAgedTransfer(this.db);
- }
- private currentOrdinaryMultiCandidateInTransaction(head:Readonly<{id:string;revision:number;minute:number}>,
-  pin:OrdinaryMultiCandidatePin,journal:CandidateJournal,captureIntentHead=false){
-  if(!this.db.isTransaction||!this.nativeMultiFruit||this.nativeMultiFruit.worldId!==head.id||pin.worldId!==head.id)return null;
-  const w=this.readWorld(false,false);
-  if(!w||w.id!==head.id||w.revision!==head.revision||w.minute!==head.minute)return null;
-  assertOrdinaryAgedGroundStartup(this.db,w as unknown as Record<string,unknown>,true);
-  const grant=readValleySpiritWeatherPermission(this.db,w.id);
-  if(!grant?.publicWeather)return null;
-  const first=this.nativeMultiFruit.inspect(this.db,w);
-  if(!first)return null;
-  const m=buildOrdinaryMultiCandidatePreview(w,pin,first,journal);
-  if(!m||m.permissionVersion!==grant.version)return null;
-  const second=this.nativeMultiFruit.inspect(this.db,w);
-  const after=second&&buildOrdinaryMultiCandidatePreview(w,pin,second,journal);
-  assertOrdinaryAgedGroundStartup(this.db,w as unknown as Record<string,unknown>,true);
-  const finalGrant=readValleySpiritWeatherPermission(this.db,w.id);
-  if(!after||after.snapshot!==m.snapshot||!finalGrant?.publicWeather||finalGrant.version!==grant.version)return null;
-  if(captureIntentHead){
-   const rows=this.db.prepare('SELECT id,revision,state FROM main.worlds LIMIT 2').all();
-   const row=rows[0],episode=ordinaryCandidateClosedRainKey(m);
-   if(rows.length!==1||row.id!==w.id||row.revision!==w.revision||!(row.state instanceof Uint8Array)||!episode||
-      w.mode!=='validation'||Object.hasOwn(w,'simulationOnly')||Object.hasOwn(w,'mvpSeasonalModelVersion'))return null;
-   selectionHeads.set(m,Object.freeze({owner:this,head:Object.freeze({worldId:w.id,revision:w.revision,atUs:minuteToClimateUs(w.minute),
-    permissionVersion:m.permissionVersion,headDigest:createHash('sha256').update(row.state).digest('hex'),snapshot:m.snapshot,episode})}));
-  }
-  return m;
- }
- readCurrentOrdinaryMultiCandidate(head:Readonly<{id:string;revision:number;minute:number}>,pin:OrdinaryMultiCandidatePin,journal:CandidateJournal,captureIntentHead=false){
-  if(!this.nativeMultiFruit||this.nativeMultiFruit.worldId!==head.id||pin.worldId!==head.id)return null;
-  try{
-   this.db.exec('BEGIN');
-   try{return this.currentOrdinaryMultiCandidateInTransaction(head,pin,journal,captureIntentHead);}
-   finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- ordinarySelectionIntentSigningSnapshot(menu:OrdinaryMenu){
-  const witness=selectionHeads.get(menu);
-  return witness?.owner===this?ordinarySelectionIntentSigningSnapshot(witness.head):null;
- }
- hasOrdinarySelectionIntentState(){return hasOrdinarySelectionIntentState(this.db);}
- reserveOrdinarySelectionIntent(owner:RuntimeOwnership,guard:OrdinarySelectionIntentPin,
-  head:Readonly<{id:string;revision:number;minute:number}>,pin:OrdinaryMultiCandidatePin,journal:CandidateJournal,
-  menu:OrdinaryMenu,approvalDigest:string){
-  if(!ownsOrdinarySelectionIntentPin(guard)||owner!==this.#nativeMultiOwner||this.#ordinaryG2DevelopmentOrigin||this.#privateDisposableSave||this.developerSpiritFixtureOwner)return false;
-  const witness=selectionHeads.get(menu),original=runtimeOwnershipAnchor(owner);
-  if(!witness||witness.owner!==this||!original)return false;
-  try{
-   original.assertOwned();
-   if(ordinaryG1DecisionSaveScope(original.database)!==guard.originalScope)return false;
-   this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const current=this.currentOrdinaryMultiCandidateInTransaction(head,pin,journal,true),expected=ordinarySelectionIntentSigningSnapshot(witness.head);
-    if(!current||this.ordinarySelectionIntentSigningSnapshot(current)!==expected||
-      !appendOrdinarySelectionIntent(this.db,guard,witness.head,approvalDigest))return false;
-    original.assertOwned();
-    const after=this.currentOrdinaryMultiCandidateInTransaction(head,pin,journal,true);
-    if(!after||this.ordinarySelectionIntentSigningSnapshot(after)!==expected||ordinaryG1DecisionSaveScope(original.database)!==guard.originalScope)return false;
-    this.db.exec('COMMIT');return true;
-   }finally{if(this.db.isTransaction)this.db.exec('ROLLBACK');}
-  }catch{return false;}
- }
- previewOrdinaryDevelopmentV3(proof:NonNullable<ReturnType<ReturnType<typeof openSelectedOrdinaryRehearsal>['currentPositive']>>){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3;
-  if(!origin||!pin||!ownsSelectedPositiveRehearsal(proof))return null;
-  const e=proof.evidence;
-  return ordinaryDevelopmentV3Terms(origin,pin,{reviewDigest:proof.reviewDigest,snapshot:proof.snapshot,headDigest:e.headDigest,
-   worldId:e.w.id,revision:e.w.revision,permissionVersion:e.permissionVersion,opportunityId:e.offer.opportunityId,rainEventId:e.rain.rainEventId,
-   sourceId:e.offer.sourceId,sourceInstanceId:e.offer.sourceInstanceId,targetId:e.offer.targetId,atUs:e.lot.atUs,
-   eligibleUntilUs:e.offer.eligibleUntilUs,lotId:e.lot.lot.id,bornUs:e.lot.lot.bornUs,expiresUs:e.lot.lot.expiresUs,ownerId:'commons',quantity:1});
- }
- readOwnedOrdinaryDevelopmentV3Route(residentId:string){
-  return this.readOwnedOrdinaryDevelopmentV3Archive(r=>r.lifecycle?.route?.plan.residentId===residentId?r.lifecycle.route:null);
- }
- readOwnedOrdinaryDevelopmentV3Eating(residentId:string){
-  return this.readOwnedOrdinaryDevelopmentV3Archive(r=>r.lifecycle?.held?.holderId===residentId?
-   r.lifecycle.eaten??r.lifecycle.work??r.lifecycle.hallWork??r.lifecycle.hallDecline??null:null);
- }
- readOwnedOrdinaryDevelopmentV3Held(residentId:string){
-  return this.readOwnedOrdinaryDevelopmentV3Archive(r=>r.lifecycle?.held?.holderId===residentId&&!r.lifecycle.heldExpiry&&!r.lifecycle.eaten&&!r.lifecycle.holderDeath?r.lifecycle.held:null);
- }
- readOwnedOrdinaryDevelopmentV3():ReturnType<WorldStore['readOwnedOrdinaryDevelopmentV3Ground']>;
- readOwnedOrdinaryDevelopmentV3(residentId:string):{readonly discovery:import('../world/mvp-ordinary-aged-ground-discovery.js').CommittedNativeOrdinaryAgedDiscovery|null}|null;
- readOwnedOrdinaryDevelopmentV3(residentId?:string){
-  if(residentId===undefined)return this.readOwnedOrdinaryDevelopmentV3Ground();
-  return this.readOwnedOrdinaryDevelopmentV3Archive((r)=>({discovery:r.lifecycle?.discoveries.find(d=>d.residentId===residentId)??null}));
- }
- /** A live marker only; hold and expiry are both verified absence. */
- readOwnedOrdinaryDevelopmentV3GroundMarker(){
-  return this.readOwnedOrdinaryDevelopmentV3Archive((r,w)=>{
-   const g=r.ground;
-   if(!g)return r.lifecycle?.expiry||r.lifecycle?.held?Object.freeze({status:'empty' as const}):null;
-   const {x,y}=g.at,{width,height}=w.map;
-   if(g.quantity!==1||BigInt(minuteToClimateUs(w.minute))>=BigInt(g.expiresUs)||
-    !Number.isSafeInteger(width)||!Number.isSafeInteger(height)||
-    !Number.isSafeInteger(x)||!Number.isSafeInteger(y)||x<0||y<0||x>=width||y>=height||
-    !Number.isSafeInteger(y*width+x)||!Object.hasOwn(w.map.tiles,y*width+x))return null;
-   return Object.freeze({status:'active' as const,x,y});
-  })??Object.freeze({status:'unavailable' as const});
- }
- readOwnedOrdinaryDevelopmentV3Fairness(){
-  return this.readOwnedOrdinaryDevelopmentV3Archive((r,w)=>projectOrdinaryDevelopmentV3Fairness(w,r));
- }
- private readOwnedOrdinaryDevelopmentV3Ground(){
-  return this.readOwnedOrdinaryDevelopmentV3Archive((r,w)=>({status:r.ground?'development-v3-stored' as const:r.lifecycle?.eaten?'development-v3-held-eaten' as const:r.lifecycle?.heldExpiry?'development-v3-held-expired' as const:r.lifecycle?.holderDeath?'development-v3-custody-suspended' as const:r.lifecycle?.held?'development-v3-held' as const:'development-v3-expired' as const,ground:r.ground,
-      worldId:w.id,revision:w.revision,minute:w.minute,expiry:r.lifecycle?.expiry??null,
-      sourceBefore:r.receipt.sourceBefore,sourceAfter:r.receipt.sourceAfter,approvalPresent:true as const,
-      productionApproved:false as const,executionAuthorized:false as const}));
- }
- private readOwnedOrdinaryDevelopmentV3Archive<T>(project:(r:NonNullable<ReturnType<typeof readOrdinaryDevelopmentV3>>,w:World)=>T){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3;
-  if(!origin||!pin)return null;
-  try{
-   this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false),r=w&&readOrdinaryDevelopmentV3(this.db,origin,pin,w);
-    if(!w||!r)return null;
-    return project(r,w);
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- advanceOwnedOrdinaryDevelopmentV3Minute(mode:'observe'|'pickup'|'held'|'approach'|'hall'){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3;
-  if(!origin||!pin)return null;
-  try{
-   this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const w=this.readWorld(false,false),r=w&&readOrdinaryDevelopmentV3(this.db,origin,pin,w);
-    const step=w&&r&&prepareOrdinaryDevelopmentV3Minute(this.db,w,r,mode);
-    if(!w||!r||!step){this.db.exec('ROLLBACK');return null;}
-    this.assertWritable(step.draft,undefined,step);
-    this.writeCommit(step.draft,w.revision,undefined,undefined,undefined,undefined,true);
-    const stored=writeOrdinaryDevelopmentV3Minute(this.db,origin,pin,r,step);
-    this.db.exec('COMMIT');
-    return {status:stored.ground?'development-v3-native-minute' as const:stored.lifecycle?.eaten?'development-v3-held-eaten' as const:stored.lifecycle?.heldExpiry?'development-v3-held-expired' as const:stored.lifecycle?.holderDeath?'development-v3-custody-suspended' as const:stored.lifecycle?.held?'development-v3-held' as const:'development-v3-expired' as const,
-     worldId:step.draft.id,revision:step.draft.revision,minute:step.draft.minute,expiry:stored.lifecycle?.expiry??null,heldExpiry:stored.lifecycle?.heldExpiry??null};
-   }catch(e){this.db.exec('ROLLBACK');throw e;}
-  }catch{return null;}
- }
- advanceOwnedOrdinaryDevelopmentV3TerminalMinute(){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3;
-  if(!origin||!pin)return null;
-  try{
-   this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const w=this.readWorld(false,false),r=w&&readOrdinaryDevelopmentV3(this.db,origin,pin,w);
-    const step=w&&r&&prepareOrdinaryDevelopmentV3TerminalMinute(this.db,origin,pin,w,r);
-    if(!w||!r||!step){this.db.exec('ROLLBACK');return null;}
-    this.assertWritable(step.draft);
-    this.writeCommit(step.draft,w.revision,undefined,undefined,undefined,undefined,true);
-    if(!writeOrdinaryDevelopmentV3TerminalMinute(this.db,origin,pin,r,step).terminalHead)
-     throw Error('ordinary_g2_dev_v3_missing_terminal_head');
-    this.db.exec('COMMIT');
-    return {status:'development-v3-terminal-native-minute' as const,worldId:step.draft.id,revision:step.draft.revision,minute:step.draft.minute,
-     productionApproved:false as const,executionAuthorized:false as const};
-   }catch(e){this.db.exec('ROLLBACK');throw e;}
-  }catch{return null;}
- }
- private currentDevelopmentDueRain(w:World,config:OrdinaryMultiCandidatePin,journal:CandidateJournal){
-  const rain=currentClosedRain(w,config.maxAgeGameMinutes);
-  if(!rain)return null;
-  const packet=journal.currentObservedRainPacket(BigInt(rain.firstRainUs),BigInt(rain.endedUs));
-  const g=readValleySpiritWeatherPermission(this.db,w.id);
-  if(!g?.publicWeather||!packet||packet.worldId!==w.id||packet.permissionVersion!==g.version||
-   packet.sourceRefs.length!==1||packet.records.length!==1||packet.records[0].fact.worldRevision>w.revision||!journal.isCurrentPublicInput(packet))return null;
-  return {rain,packet,digest:digestOrdinaryDue(packet)};
- }
- previewOrdinaryDevelopmentDue(proof:NonNullable<ReturnType<ReturnType<typeof openSelectedOrdinaryRehearsal>['currentPositive']>>,
-  config:OrdinaryMultiCandidatePin,journal:CandidateJournal){
-  const basis=this.previewOrdinaryDevelopmentV3(proof);
-  if(!basis)return null;
-  const t=this.currentDevelopmentDueRain(proof.evidence.w,config,journal);
-  return t?.rain.rainEventId===basis.rainEventId?ordinaryDevelopmentDueTerms(basis,t.digest):null;
- }
- readOwnedDevelopmentDue(){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3;
-  if(!origin||!pin)return null;
-  try{
-   this.db.exec('BEGIN');try{
-    const w=this.readWorld(false,false),placed=w&&readOrdinaryDevelopmentV3(this.db,origin,pin,w),
-     d=w&&readOrdinaryDevelopmentDue(this.db,origin,pin,w,placed?digestOrdinaryDue(placed.receipt):undefined);
-    return w&&d?{worldId:w.id,revision:w.revision,minute:w.minute,dueUs:d.signed.terms.dueUs,
-     status:d.consumed?'consumed' as const:d.result?.status??'pending' as const,executionAuthorized:false as const,productionApproved:false as const}:null;
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- acceptOwnedDevelopmentDue(proof:NonNullable<ReturnType<ReturnType<typeof openSelectedOrdinaryRehearsal>['currentPositive']>>|null,
-  config:OrdinaryMultiCandidatePin,journal:CandidateJournal,input:unknown){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3,lease=this.nativeMultiFruit;
-  if(!origin||!pin||!proof||!lease)return null;
-  const received=verifyOrdinaryDevelopmentDue(input,origin,pin);
-  if(!received)return null;
-  try{
-   this.db.exec('BEGIN IMMEDIATE');try{
-    const w=this.readWorld(false,false);
-    if(!w||hasOrdinaryDevelopmentDue(this.db)||readOrdinaryDevelopmentV3(this.db,origin,pin,w))throw Error('ordinary_g2_development_due_taken');
-    const requested=this.previewOrdinaryDevelopmentDue(proof,config,journal),t=received.terms.basis;
-    if(!requested||!encodeOrdinaryDevelopmentDue(requested)?.equals(encodeOrdinaryDevelopmentDue(received.terms)!)||
-      ordinaryDevelopmentDueHead(this.db,w)!==t.headDigest)throw Error('ordinary_g2_development_due_exact');
-    assertOrdinaryAgedGroundStartup(this.db,w as unknown as Record<string,unknown>,true);
-    const lots=lease.inspect(this.db,w),live=lots&&buildOrdinaryMultiCandidatePreview(w,config,lots,journal);
-    if(live?.snapshot!==t.snapshot||live?.offers.find(o=>o.number===proof.number)?.opportunityId!==t.opportunityId||
-     this.currentDevelopmentDueRain(w,config,journal)?.digest!==received.terms.rainArchiveDigest)throw Error('ordinary_g2_development_due_stale');
-    writeOrdinaryDevelopmentDue(this.db,origin,pin,w,received,{proof});
-    this.db.exec('COMMIT');return {status:'pending' as const,worldId:w.id,minute:w.minute,revision:w.revision,dueUs:received.terms.dueUs,
-     executionAuthorized:false as const,productionApproved:false as const};
-   }catch(e){this.db.exec('ROLLBACK');throw e;}
-  }catch{return null;}
- }
- advanceOwnedDevelopmentDue(config:OrdinaryMultiCandidatePin,journal:CandidateJournal){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3,lease=this.nativeMultiFruit;
-  if(!origin||!pin||!lease)return null;
-  try{
-   this.db.exec('BEGIN IMMEDIATE');try{
-    const w=this.readWorld(false,false),r=w&&readOrdinaryDevelopmentDue(this.db,origin,pin,w);
-    if(!w||!r||r.result||readOrdinaryDevelopmentV3(this.db,origin,pin,w))throw Error('ordinary_g2_development_due_missing');
-    const next=prepareOrdinaryDevelopmentDueNativeMinute(w),t=r.signed.terms.basis;
-    if(!next?.fruitFlow||minuteToClimateUs(next.draft.minute)!==r.signed.terms.dueUs||
-      this.db.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='trigger' AND lower(tbl_name)='worlds'").get())
-     throw Error('ordinary_g2_development_due_native');
-    assertStoppedEventAuthority(this.db);assertStoppedEventArchive(this.db,w);
-    this.assertWritable(next.draft);
-    this.writeCommit(next.draft,w.revision,undefined,undefined,undefined,undefined,false,true);
-    assertStoppedEventAuthority(this.db);assertStoppedEventArchive(this.db,next.draft);
-    lease.append(this.db,w,next.draft,next.fruitFlow);
-    const status=this.revalidateDevelopmentDue(next.draft,r.signed.terms,config,journal,lease.inspect(this.db,next.draft));
-    writeOrdinaryDevelopmentDue(this.db,origin,pin,next.draft,r.signed,{before:w,outcome:status});
-    this.db.exec('COMMIT');
-    return {status,worldId:w.id,revision:next.draft.revision,minute:next.draft.minute,dueUs:r.signed.terms.dueUs,
-     executionAuthorized:false as const,productionApproved:false as const};
-   }catch(e){this.db.exec('ROLLBACK');throw e;}
-  }catch{return null;}
- }
- previewOrdinaryDueTransfer(config:OrdinaryMultiCandidatePin,journal:CandidateJournal){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3,lease=this.nativeMultiFruit;
-  if(!origin||!pin?.dueTransfer||!lease)return null;
-  try{
-   this.db.exec('BEGIN');try{
-    const w=this.readWorld(false,false),d=w&&readOrdinaryDevelopmentDueRecord(this.db,origin,pin);
-    if(!w||!d||d.record.consumed||d.record.result?.status!=='eligible-detached')return null;
-    return this.revalidateDevelopmentDue(w,d.record.signed.terms,config,journal,lease.inspect(this.db,w))==='eligible-detached'?
-     ordinaryDueExecutionTerms(origin,pin,d):null;
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- transactOrdinaryDueTransfer(config:OrdinaryMultiCandidatePin,journal:CandidateJournal,input:unknown){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3,lease=this.nativeMultiFruit;
-  if(!origin||!pin?.dueTransfer||!lease)return null;
-  try{
-   this.db.exec('BEGIN IMMEDIATE');try{
-    const w=this.readWorld(false,false),d=w&&readOrdinaryDevelopmentDueRecord(this.db,origin,pin);
-    const a=d&&verifyOrdinaryDueExecution(input,origin,pin,d);
-    if(!w||!d||!a||readOrdinaryDevelopmentV3(this.db,origin,pin,w)||
-     this.revalidateDevelopmentDue(w,d.record.signed.terms,config,journal,lease.inspect(this.db,w))!=='eligible-detached')
-     throw Error('ordinary_g2_development_due_transfer_ineligible');
-    const t=a.terms.basis,site=config.sites.find(s=>s.sourceId===t.sourceId);
-    if(!site||ordinaryDevelopmentDueHead(this.db,w)!==t.headDigest||
-     this.db.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='trigger' AND lower(tbl_name)='worlds'").get())
-     throw Error('ordinary_g2_development_due_transfer_head');
-    assertStoppedEventAuthority(this.db);assertStoppedEventArchive(this.db,w);
-    const next=structuredClone(w),stock=next.resources.find(x=>x.id===t.sourceId);
-    if(!stock||stock.amount<1)throw Error('ordinary_g2_development_due_transfer_stock');
-    stock.amount--;next.revision++;
-    this.assertWritable(next);
-    this.writeCommit(next,w.revision,undefined,undefined,undefined,undefined,false,true);
-    lease.consumeDevelopmentDueV3(this.db,w,next,origin,pin,a);
-    if(this.currentDevelopmentDueRain(w,config,journal)?.digest!==d.record.signed.terms.rainArchiveDigest)
-     throw Error('ordinary_g2_development_due_transfer_permission');
-    const view=writeOrdinaryDevelopmentV3(this.db,origin,pin,w,next,site.target,a,true);
-    const persisted=this.readWorld(false,false);
-    if(!persisted||JSON.stringify(persisted)!==JSON.stringify(next))throw Error('ordinary_g2_development_due_transfer_readback');
-    assertStoppedEventArchive(this.db,persisted);
-    if(this.currentDevelopmentDueRain(persisted,config,journal)?.digest!==d.record.signed.terms.rainArchiveDigest)
-     throw Error('ordinary_g2_development_due_transfer_permission');
-    this.db.exec('COMMIT');
-    return {next,view};
-   }catch(e){this.db.exec('ROLLBACK');throw e;}
-  }catch{return null;}
- }
- private revalidateDevelopmentDue(w:World,terms:NonNullable<ReturnType<typeof ordinaryDevelopmentDueTerms>>,
-  config:OrdinaryMultiCandidatePin,journal:CandidateJournal,lots:ReturnType<NonNullable<WorldStore['nativeMultiFruit']>['inspect']>){
-  const t=terms.basis,now=minuteToClimateUs(w.minute);
-  if(BigInt(now)>=BigInt(t.expiresUs)||BigInt(now)>=BigInt(t.eligibleUntilUs))return 'expired' as const;
-  const wet=this.currentDevelopmentDueRain(w,config,journal),site=config.sites.find(s=>s.sourceId===t.sourceId);
-  const g=site&&inspectMvpGroundFruitGeography(w,t.sourceId,site.target),lot=lots?.lots.find(x=>x.sourceId===t.sourceId);
-  if(!wet||wet.digest!==terms.rainArchiveDigest||wet.rain.rainEventId!==t.rainEventId||wet.packet.permissionVersion!==t.permissionVersion||
-   !site||!g||g.targetId!==t.targetId||g.source.resourceInstanceId!==t.sourceInstanceId||g.source.ownerId!==t.ownerId||
-   !lot||lot.lot.id!==t.lotId||lot.lot.bornUs!==t.bornUs||lot.lot.expiresUs!==t.expiresUs||
-   !canInstallEmptyOrdinaryAgedGround(w,{scope:'ordinary-empty-aged-ground/v1',worldId:w.id,sourceId:t.sourceId,target:site.target}))return 'invalid' as const;
-  assertOrdinaryAgedGroundStartup(this.db,w as unknown as Record<string,unknown>,true);
-  const review=rehearseDetachedNativeLot(w,site,{worldId:w.id,opportunityId:t.opportunityId,sourceResourceInstanceId:t.sourceInstanceId,
-   targetId:t.targetId,rainEventId:t.rainEventId,atUs:now,reviewUntilUs:t.eligibleUntilUs,lot:{id:t.lotId,ownerId:t.ownerId,bornUs:t.bornUs,expiresUs:t.expiresUs}});
-  if(this.currentDevelopmentDueRain(w,config,journal)?.digest!==terms.rainArchiveDigest)return 'invalid' as const;
-  return review.status==='validated_detached'?'eligible-detached' as const:review.status==='near_expiry'?'expired' as const:'invalid' as const;
- }
- transactOwnedOrdinaryDevelopmentV3(proof:NonNullable<ReturnType<ReturnType<typeof openSelectedOrdinaryRehearsal>['currentPositive']>>|null,
-  config:OrdinaryMultiCandidatePin,journal:CandidateJournal,input:unknown){
-  const origin=this.#ordinaryG2DevelopmentOrigin,pin=this.#ordinaryG2V3,lease=this.nativeMultiFruit;
-  if(!origin||!pin||!lease)return null;
-  const signed=verifyOrdinaryDevelopmentV3(input,origin,pin);
-  if(!signed)return null;
-  try{
-   this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const w=this.readWorld(false,false);
-    if(!w){this.db.exec('ROLLBACK');return null;}
-    if(hasOrdinaryDevelopmentDue(this.db)||readOrdinaryDevelopmentV3(this.db,origin,pin,w)){this.db.exec('ROLLBACK');return null;}
-    const requested=proof&&this.previewOrdinaryDevelopmentV3(proof);
-    if(!requested||!encodeOrdinaryDevelopmentV3(requested)?.equals(encodeOrdinaryDevelopmentV3(signed.terms)!)){
-     this.db.exec('ROLLBACK');return null;
-    }
-    const t=signed.terms;
-    const rows=this.db.prepare('SELECT id,revision,state FROM main.worlds LIMIT 2').all(),row=rows[0];
-    if(rows.length!==1||row.id!==t.worldId||row.revision!==t.revision||!(row.state instanceof Uint8Array)||
-     createHash('sha256').update(row.state).digest('hex')!==t.headDigest)throw Error('ordinary_g2_dev_v3_head');
-    assertOrdinaryAgedGroundStartup(this.db,w as unknown as Record<string,unknown>,true);
-    const lots=lease.inspect(this.db,w),live=lots&&buildOrdinaryMultiCandidatePreview(w,config,lots,journal);
-    const offer=live?.offers.find(x=>x.number===proof!.number),site=offer&&config.sites.find(x=>x.sourceId===offer.sourceId);
-    const grant=readValleySpiritWeatherPermission(this.db,w.id);
-    if(!offer||!site||live?.snapshot!==t.snapshot||!grant?.publicWeather||grant.version!==t.permissionVersion||
-     offer.opportunityId!==t.opportunityId||offer.lotId!==t.lotId||offer.sourceId!==t.sourceId||offer.sourceInstanceId!==t.sourceInstanceId||
-     offer.ownerId!==t.ownerId||offer.targetId!==t.targetId)throw Error('ordinary_g2_dev_v3_stale');
-    const replay=rehearseDetachedNativeLot(w,site,{worldId:w.id,opportunityId:t.opportunityId,
-     sourceResourceInstanceId:t.sourceInstanceId,targetId:t.targetId,rainEventId:t.rainEventId,atUs:t.atUs,
-     reviewUntilUs:t.eligibleUntilUs,lot:{id:t.lotId,ownerId:t.ownerId,bornUs:t.bornUs,expiresUs:t.expiresUs}});
-    if(replay.status!=='validated_detached')throw Error('ordinary_g2_dev_v3_no_verified_native_rehearsal');
-    const next=structuredClone(w),resource=next.resources.find(x=>x.id===t.sourceId);
-    if(!resource||resource.amount<1)throw Error('ordinary_g2_dev_v3_no_stock');
-    resource.amount--;next.revision++;
-    this.assertWritable(next);
-    this.writeCommit(next,w.revision);
-    lease.consumeDevelopmentV3(this.db,w,next,origin,pin,proof!,signed);
-    const persisted=this.readWorld(false,false);
-    if(!persisted||JSON.stringify(persisted)!==JSON.stringify(next))throw Error('ordinary_g2_dev_v3_failed_debit_readback');
-    const again=readValleySpiritWeatherPermission(this.db,w.id);
-    if(!again?.publicWeather||again.version!==t.permissionVersion||
-      buildOrdinaryMultiCandidatePreview(w,config,lots!,journal)?.snapshot!==t.snapshot)
-     throw Error('ordinary_g2_dev_v3_permission_changed');
-    const view=writeOrdinaryDevelopmentV3(this.db,origin,pin,w,next,site.target,signed);
-    this.db.exec('COMMIT');return {view,next};
-   }catch(e){this.db.exec('ROLLBACK');throw e;}
-  }catch{return null;}
- }
- readExactSelectedOrdinaryRehearsal(head:Readonly<{id:string;revision:number;minute:number}>,pin:OrdinaryMultiCandidatePin,
-  journal:CandidateJournal,snapshot:string,number:number){
-  if(!this.nativeMultiFruit||this.nativeMultiFruit.worldId!==head.id||pin.worldId!==head.id)return null;
-  try{
-   this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false);
-    if(!w||w.id!==head.id||w.revision!==head.revision||w.minute!==head.minute)return null;
-    assertOrdinaryAgedGroundStartup(this.db,w as unknown as Record<string,unknown>,true);
-    const grant=readValleySpiritWeatherPermission(this.db,w.id);
-    if(!grant?.publicWeather)return null;
-    const lots=this.nativeMultiFruit.inspect(this.db,w);
-    const m=lots&&buildOrdinaryMultiCandidatePreview(w,pin,lots,journal);
-    if(!m||m.snapshot!==snapshot||m.permissionVersion!==grant.version)return null;
-    const offer=m.offers.find(o=>o.number===number);
-    const site=offer&&pin.sites.find(s=>s.sourceId===offer.sourceId);
-    const lot=offer&&lots.lots.find(l=>l.lot.id===offer.lotId&&l.sourceId===offer.sourceId);
-    const rain=currentClosedRain(w,pin.maxAgeGameMinutes);
-    const row=this.db.prepare('SELECT id,revision,state FROM main.worlds LIMIT 2').all();
-    if(!offer||!site||!lot||!rain||row.length!==1||row[0].id!==w.id||row[0].revision!==w.revision||!(row[0].state instanceof Uint8Array))return null;
-    // The candidate read already proved exact compressed bytes in this
-    // transaction. Bind a separate raw head digest in the review terms.
-    const headDigest=createHash('sha256').update(row[0].state).digest('hex');
-    return {w,site,offer,lot,rain,headDigest,permissionVersion:m.permissionVersion};
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- readCurrentOrdinaryNativeMultiFruit(head:Readonly<{id:string;revision:number;minute:number}>){
-  if(!this.nativeMultiFruit||this.nativeMultiFruit.worldId!==head.id)return null;
-  try{
-   this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false);
-    return w&&w.id===head.id&&w.revision===head.revision&&w.minute===head.minute?this.nativeMultiFruit.inspect(this.db,w):null;
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- readCurrentNativeRulesFruitRenewal(head:Readonly<{id:string;revision:number;minute:number}>){
-  const pin=this.nativeRulesFruitRenewal;
-  if(!pin||pin.worldId!==head.id)return null;
-  try{
-   this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false);
-    return w&&w.id===head.id&&w.revision===head.revision&&w.minute===head.minute?readRulesNativeFruitRenewal(this.db,pin,w):null;
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- readCurrentNativeRulesFruitLot(head:Readonly<{id:string;revision:number;minute:number}>){
-  const pin=this.nativeRulesFruitRenewal;
-  if(!pin?.lotShelfLifeGameMinutes||pin.worldId!==head.id)return null;
-  try{
-   this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false);
-    return w&&w.id===head.id&&w.revision===head.revision&&w.minute===head.minute?readRulesNativeFruitLot(this.db,pin,w):null;
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return null;}
- }
- /** Both proofs are examined at one owned SQLite read snapshot. Queue
-  * review rechecks its same-save weather grant and sidecar bytes each time. */
- readCurrentNativeRulesAgedPreflight(head:Readonly<{id:string;revision:number;minute:number}>,pin:RulesGeographyQueueOptions,
-  queue:ReturnType<typeof openRulesGeographyQueue>){
-  const native=this.nativeRulesFruitRenewal,unavailable=unavailableAgedRulesPreflight();
-  if(!native?.lotShelfLifeGameMinutes||native.worldId!==head.id||pin.worldId!==head.id||pin.site.sourceId!==native.sourceId)return unavailable;
-  try{
-   this.db.exec('BEGIN');
-   try{
-    const w=this.readWorld(false,false);
-    if(!w||w.id!==head.id||w.revision!==head.revision||w.minute!==head.minute||w.clock.paused)return unavailable;
-    const lot=readRulesNativeFruitLot(this.db,native,w);
-    if(!lot)return unavailable;
-    const grant=readValleySpiritWeatherPermission(this.db,w.id);
-    if(!grant?.publicWeather)return unavailable;
-    const verified=queue.review(w);
-    if(verified.status!=='geography_only'||verified.recordedProposal.permissionVersion!==grant.version)return unavailable;
-    return inspectRulesAgedFruitBasis(w,pin,verified,lot);
-   }finally{this.db.exec('ROLLBACK');}
-  }catch{return unavailable;}
- }
  readDeveloperMvpFruitSourceCredit(worldId:string){
   const owner=this.developerSpiritFixtureOwner;
   if(!owner||owner.formalApprovalKeyPem)return null;
@@ -1816,40 +886,6 @@ export class WorldStore {
    const w=this.readWorld(false,false);
    const result=w&&w.id===worldId?readCurrentSealedMvpSourceCredit(this.db,owner.seal,w):null;
    this.db.exec('COMMIT');return result;
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
- /** Sealed-only ordinary rule minute. The optional source ID selects what
-  * to observe, never resident decisions or whether a quiet minute advances.
-  * Native meal gameplay is preserved; no new private meal proof is issued. */
- stepDeveloperMvpEcologyMinute(worldId:string,sourceId?:string){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!owner||owner.formalApprovalKeyPem||sourceId!==undefined&&!/^mvp-supply-fruit-[0-9]{1,12}$/.test(sourceId))return null;
-  owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const current=this.readWorld(false,false);
-   if(!current||current.id!==worldId){this.db.exec('ROLLBACK');return null;}
-   assertDeveloperMvpEffectArchive(this.db,current);
-   const next=prepareSealedMvpEcologyMinute(current);
-   if(!next){this.db.exec('ROLLBACK');return null;}
-   const earlier=new Set(current.events.map(e=>e.id));
-   const appended=next.draft.events.filter(e=>!earlier.has(e.id));
-   const speechIds=new Set(next.speech?.receipts.map(r=>r.eventId)??[]);
-   const spoken=appended.filter(e=>e.speechText!==undefined);
-   if(speechIds.size!==(next.speech?.receipts.length??0)||spoken.length!==speechIds.size||
-    spoken.some(e=>!speechIds.has(e.id))||appended.some(e=>e.socialAppointmentArrival||e.mvpFruitFall)){
-    this.db.exec('ROLLBACK');return null;
-   }
-   const selected=sourceId===undefined?[]:next.renewal.filter(w=>w.sourceId===sourceId);
-   if(selected.length>1)throw Error('sealed_ecology_duplicate_source_credit');
-   this.assertWritable(next.draft);
-   const speech=this.writeDraftWithCustody(next.draft,current.revision,undefined,undefined,next.speech,true);
-   if(speech.length!==speechIds.size)throw Error('sealed_ecology_speech_custody_unconfirmed');
-   const durable=this.readWorld(false,false);
-   if(!durable||durable.id!==next.draft.id||durable.revision!==next.draft.revision||durable.minute!==next.draft.minute)
-    throw Error('sealed_ecology_commit_mismatch');
-   const sourceCredit=selected.length?writeSealedMvpSourceCredit(this.db,owner.seal,current,durable,selected[0]):null;
-   this.db.exec('COMMIT');
-   return {status:'committed' as const,worldRevision:durable.revision,atMinute:durable.minute,sourceCredit,speech};
   }catch(error){this.db.exec('ROLLBACK');throw error;}
  }
  /** A read of the canonical signing input or verification of detached age
@@ -1941,101 +977,6 @@ export class WorldStore {
    }catch(error){this.db.exec('ROLLBACK');throw error;}
   }catch{return null;}
  }
- /** First and only aged birth. All G1, expiry, land/capacity and signed
-  * conditions are re-derived under the same lock as the dedicated CAS. */
- executeDeveloperMvpAgedBirth(worldId:string,proposalId:string,request:unknown,proofs:AgedBirthProofs){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!this.sealedAgedBirthExecution||!owner)return null;
-  try{
-   const input=structuredClone({request,proofs});
-   if(!input.proofs||Object.keys(input.proofs).length!==3||
-    !['age','g1','execution'].every(k=>Object.hasOwn(input.proofs,k)))return null;
-   owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const archived=readSealedAgedBirthArchive(this.db,owner,decodeAgedBirthPredecessor);
-    if(archived){
-     const t=(archived.proofs.execution as {terms:Record<string,unknown>}).terms;
-     const r=input.request as Record<string,unknown>|null;
-     const replay=archived.receipt.worldId===worldId&&t.proposalId===proposalId&&r&&Object.keys(r).length===3&&
-      r.approvalId===t.approvalId&&r.firstUs===t.firstUs&&r.untilUs===t.untilUs&&sameAgedBirthProofs(archived.proofs,input.proofs);
-     this.db.exec('COMMIT');return replay?{status:'committed' as const,replay:true,receipt:archived.receipt}:null;
-    }
-    const w=this.readWorld(false,false),epoch=this.checkedAgedG1ReviewEpoch(owner.seal);
-    if(w&&w.id===worldId)assertDeveloperMvpEffectArchive(this.db,w);
-    const basis=w?.id===worldId?this.deriveAgedBirthTerms(owner,w,proposalId,input.proofs.age,input.proofs.g1,input.request,epoch):null;
-    const wanted=basis&&makeAgedBirthExecutionTerms(basis);
-    if(!w||!wanted||!verifiesAgedBirthExecution(owner.agedPlacementKeyPem!,wanted,input.proofs.execution)){
-     this.db.exec('ROLLBACK');return null;
-    }
-    const receipt=writeSealedAgedBirth(this.db,owner,w,input.proofs,decodeAgedBirthPredecessor);
-    owner.assertOwned();this.db.exec('COMMIT');this.agedG1ObservedEpoch=epoch;
-    return {status:'committed' as const,replay:false,receipt};
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return null;}
- }
- /** Only the explicitly armed sealed write handle, never a normal V2
-  * load. No active weather-credit attachment can be bypassed here. */
- stepDeveloperMvpAgedFruitExpiry(worldId:string){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!this.sealedAgedBirthExecution||!owner||this.nativeWeatherCredit)return null;
-  try{
-   owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const result=advanceSealedAgedFruitExpiry(this.db,owner,decodeAgedBirthPredecessor,worldId);
-    owner.assertOwned();this.db.exec('COMMIT');return result;
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return null;}
- }
- /** Non-default, one bounded real minute from the exact previously
-  * replayed head. Unsupported active weather custody remains closed. */
- stepDeveloperMvpAgedFruitMinute(worldId:string,expectedRevision:number){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!this.sealedAgedBirthExecution||!owner||this.nativeWeatherCredit||
-   !Number.isSafeInteger(expectedRevision)||expectedRevision<1)return null;
-  try{
-   owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const result=advanceSealedAgedFruitMinute(this.db,owner,decodeAgedBirthPredecessor,worldId,expectedRevision);
-    owner.assertOwned();this.db.exec('COMMIT');return result;
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return null;}
- }
- stepDeveloperMvpAgedFruitPickup(worldId:string,expectedRevision:number,residentId:string){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!this.sealedAgedBirthExecution||!owner||this.nativeWeatherCredit||!Number.isSafeInteger(expectedRevision)||expectedRevision<1||
-   typeof residentId!=='string'||residentId.length>200)return null;
-  try{
-   owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const outcome=pickUpSealedAgedFruit(this.db,owner,decodeAgedBirthPredecessor,worldId,expectedRevision,residentId);
-    owner.assertOwned();this.db.exec('COMMIT');return outcome;
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return null;}
- }
- /** A single due held expiry under the existing explicitly armed owner.
-  * No preparation ticks, estate, time jump or ordinary food mutation. */
- stepDeveloperMvpAgedHeldFruitExpiry(worldId:string,expectedRevision:number){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!this.sealedAgedBirthExecution||!owner||this.nativeWeatherCredit||!Number.isSafeInteger(expectedRevision)||expectedRevision<1)return null;
-  try{
-   owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const outcome=advanceSealedAgedHeldFruitExpiry(this.db,owner,decodeAgedBirthPredecessor,worldId,expectedRevision);
-    owner.assertOwned();this.db.exec('COMMIT');return outcome;
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return null;}
- }
- stepDeveloperMvpAgedHeldFruitMinute(worldId:string,expectedRevision:number,eating?:true|'shared-table'){
-  const owner=this.developerSpiritFixtureOwner;
-  if(!this.sealedAgedBirthExecution||!owner||this.nativeWeatherCredit||!Number.isSafeInteger(expectedRevision)||expectedRevision<1)return null;
-  try{
-   owner.assertOwned();this.assertDeveloperSpiritSeal();this.db.exec('BEGIN IMMEDIATE');
-   try{
-    const outcome=advanceSealedAgedHeldFruitMinute(this.db,owner,decodeAgedBirthPredecessor,worldId,expectedRevision,eating==='shared-table'?'shared-table':eating===true);
-    owner.assertOwned();this.db.exec('COMMIT');return outcome;
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return null;}
- }
  /** Triple-key review of one exact sealed candidate, still non-executable.
   * The genuine age, current permission, assessment and reviewer epoch are
   * revalidated from the same read snapshot; no ground schema is adopted. */
@@ -2060,29 +1001,6 @@ export class WorldStore {
      verifiesAgedBirthReview(owner.agedPlacementKeyPem,terms,input.review)?
       {status:'birth-review-verified' as const,terms,executionAuthorized:false as const}:null;
     this.db.exec('COMMIT');this.agedG1ObservedEpoch=epoch;return result;
-   }catch(error){this.db.exec('ROLLBACK');throw error;}
-  }catch{return null;}
- }
- /** The sole durable reviewer state is a global, monotonic revocation floor.
-  * Scope is sealed and a verified update never writes the world or queue. */
- revokeDeveloperMvpAgedG1Reviews(worldId:string,review?:unknown){
-  const owner=this.developerSpiritFixtureOwner,key=owner?.agedG1ReviewerKeyPem;
-  if(!owner||!key)return null;
-  try{
-   const signed=structuredClone(review);
-   owner.assertOwned();this.db.exec(signed===undefined?'BEGIN':'BEGIN IMMEDIATE');
-   try{
-    const w=this.readWorld(false,false);
-    if(!w||w.id!==worldId){this.db.exec('COMMIT');return null;}
-    const epoch=this.checkedAgedG1ReviewEpoch(owner.seal);
-    if(!Number.isSafeInteger(epoch+1)){this.db.exec('COMMIT');this.agedG1ObservedEpoch=epoch;return null;}
-    const terms=agedG1RevokeTerms(sealedAgedPlacementScope(owner.seal),w.id,epoch);
-    if(signed!==undefined){
-     if(!verifiesAgedG1Review(key,terms,signed)){this.db.exec('COMMIT');this.agedG1ObservedEpoch=epoch;return null;}
-     advanceAgedG1ReviewEpoch(this.db,owner.seal,epoch);
-    }
-    this.db.exec('COMMIT');this.agedG1ObservedEpoch=signed===undefined?epoch:epoch+1;
-    return {status:signed===undefined?'revocation-signing-input' as const:'revoked-prior-reviews' as const,terms};
    }catch(error){this.db.exec('ROLLBACK');throw error;}
   }catch{return null;}
  }
@@ -2139,70 +1057,15 @@ export class WorldStore {
    }catch(error){this.db.exec('ROLLBACK');throw error;}
   }catch{return unavailable;}
  }
- /** Developer-sealed only. Advance one native minute only if the resident
-  * actually takes the proposed edge and all custody can be preserved. */
- stepDeveloperMvpFallenFruitAdjacentEdge(worldId:string){
-  const owner=this.developerSpiritFixtureOwner,unavailable={status:'unavailable'} as const;
-  if(!owner||owner.formalApprovalKeyPem)return unavailable;
-  owner.assertOwned();this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const current=this.readWorld(false,false);
-   if(!current||current.id!==worldId){this.db.exec('COMMIT');return unavailable;}
-   assertDeveloperMvpEffectArchive(this.db,current);
-   const next=prepareSealedMvpAdjacentMinute(current);
-   if(!next){this.db.exec('COMMIT');return unavailable;}
-   const before=new Set(current.events.map(e=>e.id));
-   const appended=next.draft.events.filter(e=>!before.has(e.id));
-   // Meal custody currently lives behind a distinct observer; do not commit
-   // it via this path. Spoken dialogue needs exact same-step custody.
-   const speechIds=next.speech?.receipts.map(r=>r.eventId)??[],spoken=appended.filter(e=>e.speechText!==undefined);
-   const speechCount=speechIds.length;
-   if(next.mealWitnesses.length||appended.some(e=>e.mvpMeal||e.socialAppointmentArrival||e.mvpFruitFall)||
-    spoken.length!==speechCount||new Set(speechIds).size!==speechCount||spoken.some(e=>!speechIds.includes(e.id))){
-    this.db.exec('ROLLBACK');return unavailable;
-   }
-   this.assertWritable(next.draft);
-   const speech=this.writeDraftWithCustody(next.draft,current.revision,undefined,undefined,next.speech,true);
-   if(speech.length!==speechCount)throw Error('mvp_adjacent_speech_custody_unconfirmed');
-   const durable=this.readWorld(false,false),r=durable?.residents.find(r=>r.id===next.approach.residentId);
-   if(!durable||durable.revision!==next.draft.revision||durable.minute!==next.draft.minute||r?.activity?.planId!==next.planId||
-    !durable.processed.includes('plan:'+next.planId))throw Error('mvp_adjacent_edge_commit_mismatch');
-   this.db.exec('COMMIT');
-   return {status:'edge_committed',pickupAuthorized:false,steppedMinute:durable.minute,planId:next.planId} as const;
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
- /** No runtime route: the fixture operation is recalculated from a fresh
-  * authoritative head under one SQLite lock, never by accepting a draft. */
- runMvpFallenFruitSettlementFixture(worldId:string,operation:MvpFallenFruitFixtureOperation):MvpFallenFruitFixtureResult {
-  if(!this.hasMvpSpiritEffectFixture())throw Error('mvp_spirit_resident_fruit_requires_isolated_fixture');
-  this.developerSpiritFixtureOwner?.assertOwned();
-  const pinned=structuredClone(operation);
-  if(pinned?.type==='native-resident-round'&&(!this.developerSpiritFixtureOwner||this.developerSpiritFixtureOwner.formalApprovalKeyPem))
-   throw Error('mvp_spirit_native_round_requires_owned_disk_fixture');
-  this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const current=this.readWorld(false,false);
-   if(!current||current.id!==worldId)throw Error('mvp_spirit_resident_fruit_invalid_head');
-   if(pinned?.type==='native-resident-round')assertDeveloperMvpEffectArchive(this.db,current);
-   const planned=planMvpFallenFruitFixtureStep(current,pinned);
-   if(planned.draft){
-    this.assertWritable(planned.draft);
-    this.writeCommit(planned.draft,current.revision,undefined,undefined,pinned);
-   }
-   this.db.exec('COMMIT');
-   return planned.result;
-  }catch(error){this.db.exec('ROLLBACK');throw error;}
- }
- private writeCommit(world:World,previousRevision:number|null,appended?:AppendedHistory,seasonalLedger?:SeasonalLedger,
-  settlementOperation?:MvpFallenFruitFixtureOperation,formalBerryAnchor?:FormalBerryFixtureAnchor,ownedDevelopmentV3Minute=false,ownedDevelopmentDueMinute=false):World|null {
+ private writeCommit(world:World,previousRevision:number|null,appended?:AppendedHistory,seasonalLedger?:SeasonalLedger):World|null {
   this.assertDeveloperSpiritSeal();
   if(this.#ordinaryG2DevelopmentOrigin){
    if(world.mode!=='validation'||Object.hasOwn(world,'simulationOnly')||Object.hasOwn(world,'mvpSeasonalModelVersion')||
     Object.hasOwn(world.mvpClimate??{},'spiritEffects')||Object.hasOwn(world.mvpClimate??{},'spiritFruitSettlement'))
     throw Error('ordinary_g2_development_world');
-   if(this.#ordinaryG2V3&&previousRevision!==null&&hasOrdinaryDevelopmentDue(this.db)&&!ownedDevelopmentDueMinute&&!ownedDevelopmentV3Minute)
+   if(this.#ordinaryG2V3&&previousRevision!==null&&hasOrdinaryDevelopmentDue(this.db))
     throw Error('ordinary_g2_development_due_stop');
-   guardOrdinaryG2DevelopmentOriginCommit(this.db,this.#ordinaryG2DevelopmentOrigin,world.id,previousRevision===null,(ownedDevelopmentV3Minute||ownedDevelopmentDueMinute)&&!!this.#ordinaryG2V3);
+   guardOrdinaryG2DevelopmentOriginCommit(this.db,this.#ordinaryG2DevelopmentOrigin,world.id,previousRevision===null);
   }else inspectOrdinaryG2DevelopmentOrigin(this.db);
   assertDisposableNativeAgedTransferStorage(this.db,!!this.#privateDisposableSave&&isDisposableNativeAgedTransferPin(this.#disposableAgedTransfer));
   if(this.developerSpiritFixtureOwner)rejectSealedAgedBirthOnGenericPath(this.db);
@@ -2218,16 +1081,14 @@ export class WorldStore {
   const stored=row?this.decodeWorldBody(row.state):null;
   if(stored){if(stored.schemaVersion===3&&world.schemaVersion!==3)throw Error('shelter_schema_downgrade');if(stored.mvpSeasonalModelVersion===1&&(!this.seasonalModel||world.mvpSeasonalModelVersion!==1))throw Error('seasonal_model_dependency_downgrade');assertSeasonalKnowledgeAdvance(stored as unknown as World,world);if(Object.prototype.hasOwnProperty.call(stored,'mvpPreservation')&&!world.mvpPreservation)throw Error('preservation_dependency_downgrade');if(Object.prototype.hasOwnProperty.call(stored,'mvpSoil')&&(!world.mvpSoil||(world.mvpClimate?.schemaVersion??0)<2))throw Error('soil_dependency_downgrade');if(Object.prototype.hasOwnProperty.call(stored,'mvpAgriculture')&&(!world.mvpAgriculture||world.mvpClimate?.schemaVersion!==3))throw Error('agriculture_dependency_downgrade');if(!this.allowMvpClimate)rejectMvpClimateForModels(stored);}
   if((row?.revision??null)!==previousRevision)throw new Error('stale_world_revision');
+  assertValleySpiritEffectAdvance(stored as unknown as World|null,world);
   if(this.#privateDisposableSave)guardDisposableRulesSaveCommit(this.db,this.#privateDisposableSave,world.id,!row);
-  if(formalBerryAnchor){
-   if(!this.developerSpiritFixtureOwner?.formalApprovalKeyPem||
-    JSON.stringify(formalBerryAnchor)!==JSON.stringify(world.formalBerryFixtureAnchor))throw Error('formal_berry_fixture_anchor_transition');
-  }else if(JSON.stringify(stored?.formalBerryFixtureAnchor)!==JSON.stringify(world.formalBerryFixtureAnchor))
+  if(JSON.stringify(stored?.formalBerryFixtureAnchor)!==JSON.stringify(world.formalBerryFixtureAnchor))
    throw Error('formal_berry_fixture_anchor_transition');
   assertFormalRainProvenanceCommit(stored as unknown as World|null,world,this.allowFormalRainProvenance);
   if(this.allowMvpClimate)assertMvpRainProvenanceAdvance(stored as unknown as World|null,world);
   if(this.mvpSpiritEffectFixture)assertMvpSpiritEffectsAdvance(stored as unknown as World|null,world,this.mvpSpiritEffectFixture);
-  if(this.mvpSpiritEffectFixture)assertMvpFallenFruitFixtureTransition(stored as unknown as World|null,world,settlementOperation);
+  if(this.mvpSpiritEffectFixture)assertMvpFallenFruitFixtureTransition(stored as unknown as World|null,world);
   const prior=this.seasonalModel?readSeasonalLedger(this.db,stored as unknown as World|null,true):null;
   if(!!(seasonalLedger??prior)!==(world.mvpSeasonalModelVersion===1))throw Error('seasonal_model_ledger_marker_mismatch');
   if(seasonalLedger){if(!this.seasonalModel)throw Error('seasonal_model_store_required');writeSeasonalLedger(this.db,seasonalLedger,prior,world);}

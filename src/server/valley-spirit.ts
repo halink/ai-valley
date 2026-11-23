@@ -123,8 +123,14 @@ export class ValleySpiritJournal {
  }
  /** Called only after authoritative world commit succeeds. No catch-up or guessed gaps. */
  observe(fact:PublicWeatherFact|null,sample=true):void {
-  try{const s=this.current();if(!s)return;if(!validPublicWeatherFact(fact)||fact.worldId!==this.head.worldId||fact.minute<this.head.minute||fact.worldRevision<this.head.worldRevision)throw Error('invalid_committed_public_fact');this.head=structuredClone(fact);
-   if(!sample||!s.permission.publicWeather)return;const id=publicWeatherEntryId(fact,s.permission.version);if(s.entries.some(e=>e.entryId===id))return;
+  try{if(this.isolated||!this.state)return;if(!validPublicWeatherFact(fact)||fact.worldId!==this.head.worldId||fact.minute<this.head.minute||fact.worldRevision<this.head.worldRevision)throw Error('invalid_committed_public_fact');this.head=structuredClone(fact);
+   // No new entry in this game hour: only advance the in-memory observation head.
+   // The existing permission/file check still runs before every publication,
+   // permission change and actual archive write. A minute tick does not need to
+   // reread the whole historical JSON file merely to skip the same hour.
+   if(!sample||!this.state.permission.publicWeather)return;
+   const id=publicWeatherEntryId(fact,this.state.permission.version);if(this.state.entries.at(-1)?.entryId===id)return;
+   const s=this.current();if(!s?.permission.publicWeather)return;if(s.entries.some(e=>e.entryId===id))return;
    const next=structuredClone(s);next.entries.push({entryId:id,sourceRef:`${s.worldId}/${id}`,permissionVersion:s.permission.version,fromMinute:fact.minute,toMinute:fact.minute,fact:structuredClone(fact),text:describe(fact)});this.save(next);
   }catch{this.isolated=true;}
  }

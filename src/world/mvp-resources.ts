@@ -3,7 +3,7 @@ import type {MvpResources} from '../shared/mvp-resources.js';
 import {goods} from '../shared/items.js';
 import {hasMvpHamlet} from '../shared/mvp-hamlet.js';
 import {physiology} from './physiology.js';
-import {distance,reachableTiles,same,walkable} from './navigation.js';
+import {canRestoreSolidResource,distance,reachableTiles,same,walkable} from './navigation.js';
 import {emitEvent} from './events.js';
 import {minuteToClimateUs} from './mvp-climate.js';
 const DAY=1440;
@@ -273,7 +273,9 @@ export function advanceMvpResources(w:World):void{
   if(r.amount>=r.max||occupied){p.progress=0;continue;}
   p.progress+=elapsed*p.perDay/DAY;
   const units=Math.floor(p.progress+1e-10),rest=Math.max(0,p.progress-units);
-  const before=r.amount,gain=Math.min(units,r.max-before);r.amount+=gain;p.progress=r.amount>=r.max?0:rest;
+  const before=r.amount,gain=Math.min(units,r.max-before);
+  if(gain>0&&!canRestoreSolidResource(w,r)){p.progress=0;continue;}
+  r.amount+=gain;p.progress=r.amount>=r.max?0:rest;
   // Observe the actual credited units before any other stock operation can be mistaken for renewal.
   if(gain>0&&renewalCapture.has(w))try{noteNativeFruitRenewal(w,r,before,gain);}catch{/* observation cannot alter renewal */}
  }

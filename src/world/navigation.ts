@@ -71,6 +71,23 @@ export function reachableTiles(world:World):Uint8Array {
  return seen;
 }
 
+/** A depleted rock/tree is traversable. Restoring its first unit must not
+ * turn a newly used corridor into a trap, regardless of whether the unit
+ * came from ordinary ecology or a world intervention. Check only the actual
+ * zero-to-solid transition; other stock changes do not affect navigation. */
+export function canRestoreSolidResource(world:World,source:World['resources'][number]):boolean {
+ if(source.kind!=='rock'&&source.kind!=='tree'||source.amount!==0)return true;
+ const at=source.at;
+ if(same(world.map.entrance,at)||world.map.settlement&&same(world.map.settlement,at)||
+  world.buildings.some(b=>same(b.door,at)||at.x>=b.at.x&&at.x<b.at.x+b.width&&at.y>=b.at.y&&at.y<b.at.y+b.height)||
+  world.plots.some(p=>same(p.at,at))||world.graves.some(g=>same(g.at,at))||
+  world.residents.some(r=>same(r.at,at)||r.activity&&[r.activity.target,...r.activity.path].some(p=>same(p,at))||r.plan?.actions.some(a=>a.type==='move'&&same(a.to,at))))return false;
+ const before=reachableTiles(world),blocked=at.y*world.map.width+at.x;
+ if(!before[blocked])return true;
+ const after=reachableTiles({...world,resources:world.resources.map(r=>r===source?{...r,amount:1}:r)});
+ return before.every((seen,index)=>!seen||index===blocked||!!after[index]);
+}
+
 /** Unweighted connectivity from an actor's real starting tile. Unlike the
  * construction/entrance query, someone already inside a flood may leave it,
  * and an occupied starting tile does not prevent stepping out. Match findPath

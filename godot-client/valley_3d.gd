@@ -281,7 +281,7 @@ func update_daylight(world: Dictionary) -> void:
 	var minute = world.get("minute")
 	if not (minute is int or minute is float) or not is_finite(minute) or minute < 0 or minute > 9007199254740991:
 		return
-	if not environment_preview.is_empty():
+	if not environment_preview.is_empty() and environment_preview.get("legacyWeather") != true:
 		var level: float = environment_preview.daylightPermille / 1000.0
 		var cloud: float = environment_preview.cloudPermille / 1000.0
 		# Readability exposure is not sunlight or crop energy. No moving particles.
@@ -301,6 +301,12 @@ func update_daylight(world: Dictionary) -> void:
 	backdrop.modulate = Color("acbbcc").lerp(Color.WHITE, daylight).lerp(Color("f2dfc9"), twilight * .38)
 	sky_environment.ambient_light_color = Color("a6b5d3").lerp(Color("d8e0d6"), daylight)
 	sky_environment.ambient_light_energy = lerpf(0.56, 0.51, daylight)
+	if environment_preview.get("legacyWeather") == true and environment_preview.get("condition") == "rain":
+		# Artistic presentation of the actual legacy rainy state, without
+		# fabricating numeric weather measurements or changing simulation.
+		sun.light_energy *= 0.72
+		sun.light_color = sun.light_color.lerp(Color("b9cbd0"), 0.42)
+		backdrop.modulate = backdrop.modulate.lerp(Color("9cb2bb"), 0.30)
 
 func position_camera() -> void:
 	camera.position = camera_focus + CAMERA_BOOM

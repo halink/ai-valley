@@ -13,7 +13,8 @@ signal reconnect_requested(origin: String)
 signal place_labels_changed(enabled: bool)
 signal spirit_archive_requested
 signal spirit_almanac_requested
-signal spirit_life_requested
+signal spirit_dialogue_requested(message: String, token: String, request_id: String)
+signal spirit_dialogue_abandoned(request_id: String)
 
 const Art = preload("res://valley_interface_style.gd")
 const ValleyJournal = preload("res://valley_journal.gd")
@@ -97,9 +98,32 @@ var spirit_text: Label
 var spirit_archive_button: Button
 var spirit_almanac_button: Button
 var spirit_almanac_text: Label
-var spirit_life_button: Button
-var spirit_life_text: Label
 var spirit_archive_text: Label
+var spirit_dialogue_box: VBoxContainer
+var spirit_dialogue_intro: Label
+var spirit_dialogue_history: RichTextLabel
+var spirit_dialogue_message: LineEdit
+var spirit_dialogue_token: LineEdit
+var spirit_dialogue_send: Button
+var spirit_dialogue_abandon: Button
+var spirit_dialogue_status: Label
+var spirit_guard_box: VBoxContainer
+var spirit_guard_status: Label
+var spirit_guard_latest: Label
+var spirit_guard_toggle: Button
+var spirit_guard_enabled := false
+var spirit_notes: VBoxContainer
+var spirit_notes_button: Button
+var spirit_dialogue_available := false
+var spirit_dialogue_busy := false
+var spirit_dialogue_token_required := false
+var spirit_dialogue_token_allowed := false
+var spirit_dialogue_interventions := false
+var spirit_dialogue_pending := ""
+var spirit_dialogue_request_id := ""
+var spirit_dialogue_retry := false
+var spirit_dialogue_pending_hash := ""
+var spirit_dialogue_entries: Array[Dictionary] = []
 var people_list: VBoxContainer
 var places_list: VBoxContainer
 var journal: ValleyJournal
@@ -334,28 +358,241 @@ func _build_drawer() -> void:
 	_label(people_list, "暂无居民记录", 15, Art.FADED)
 	_label(places_list, "暂无场所记录", 15, Art.FADED)
 	_build_settings(panes.settings)
-	spirit_archive_button = _button(panes.spirit, "天气档案", func(): spirit_archive_requested.emit(), "QuietButton", 16)
+	_build_spirit_dialogue(panes.spirit)
+	spirit_notes_button = _button(panes.spirit, "山居手记  ＋", _toggle_spirit_notes, "QuietButton", 16)
+	spirit_notes_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	spirit_notes = VBoxContainer.new()
+	panes.spirit.add_child(spirit_notes)
+	spirit_archive_button = _button(spirit_notes, "天气档案", func(): spirit_archive_requested.emit(), "QuietButton", 16)
 	spirit_archive_button.tooltip_text = "读取最近 24 个已结束的游戏小时"
 	spirit_archive_button.hide()
-	spirit_archive_text = _label(panes.spirit, "", 15, Art.INK)
+	spirit_archive_text = _label(spirit_notes, "", 15, Art.INK)
 	spirit_archive_text.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	spirit_archive_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spirit_archive_text.hide()
-	spirit_text = _label(panes.spirit, "谷灵记录尚未连接", 15, Art.INK)
+	spirit_text = _label(spirit_notes, "谷灵记录尚未连接", 15, Art.INK)
 	spirit_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	spirit_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spirit_almanac_button = _button(panes.spirit, "查看年鉴", func(): spirit_almanac_requested.emit(), "PaperButton", 16)
+	spirit_almanac_button = _button(spirit_notes, "查看年鉴", func(): spirit_almanac_requested.emit(), "PaperButton", 16)
 	spirit_almanac_button.hide()
-	spirit_almanac_text = _label(panes.spirit, "", 15, Art.INK, true)
+	spirit_almanac_text = _label(spirit_notes, "", 15, Art.INK, true)
 	spirit_almanac_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spirit_almanac_text.hide()
-	spirit_life_button = _button(panes.spirit, "生活年鉴", func(): spirit_life_requested.emit(), "PaperButton", 16)
-	spirit_life_button.hide()
-	spirit_life_text = _label(panes.spirit, "", 15, Art.INK)
-	spirit_life_text.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
-	spirit_life_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spirit_life_text.hide()
+	set_spirit_dialogue_context(false, false, false, false, false)
 	drawer.hide()
+
+func _build_spirit_dialogue(pane: VBoxContainer) -> void:
+	spirit_dialogue_intro = _label(pane, "", 14, Art.MOSS, true)
+	spirit_guard_box = VBoxContainer.new()
+	spirit_guard_box.add_theme_constant_override("separation", 4)
+	pane.add_child(spirit_guard_box)
+	var guard_row := HBoxContainer.new()
+	spirit_guard_box.add_child(guard_row)
+	spirit_guard_status = _label(guard_row, "守护 · 未开启", 16, Art.MOSS)
+	spirit_guard_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spirit_guard_toggle = _button(guard_row, "开启守护", _toggle_spirit_guard, "QuietButton", 15)
+	_label(spirit_guard_box, "经你授权，谷灵在危急时救济居民、补充食水、修缮设施。居民仍自行选择。", 13, Art.FADED, true)
+	spirit_guard_latest = _label(spirit_guard_box, "", 13, Art.FADED, true)
+	spirit_guard_latest.hide()
+	spirit_guard_box.hide()
+	spirit_dialogue_box = VBoxContainer.new()
+	spirit_dialogue_box.add_theme_constant_override("separation", 7)
+	pane.add_child(spirit_dialogue_box)
+	spirit_dialogue_history = RichTextLabel.new()
+	spirit_dialogue_history.custom_minimum_size = Vector2(0, 216)
+	spirit_dialogue_history.add_theme_font_override("normal_font", Art.prose())
+	spirit_dialogue_history.add_theme_font_size_override("normal_font_size", 16)
+	spirit_dialogue_history.add_theme_color_override("default_color", Art.INK)
+	spirit_dialogue_history.add_theme_constant_override("line_separation", 5)
+	spirit_dialogue_history.add_theme_stylebox_override("normal", Art.leaf(Vector4(9, 9, 10, 10), Color(1.08, 1.06, 1.03)))
+	spirit_dialogue_history.bbcode_enabled = false
+	spirit_dialogue_history.scroll_following = true
+	spirit_dialogue_history.selection_enabled = true
+	spirit_dialogue_history.mouse_force_pass_scroll_events = false
+	spirit_dialogue_history.accessibility_name = "谷灵对话与事实来源"
+	spirit_dialogue_box.add_child(spirit_dialogue_history)
+	spirit_dialogue_token = LineEdit.new()
+	spirit_dialogue_token.secret = true
+	spirit_dialogue_token.max_length = 256
+	spirit_dialogue_token.placeholder_text = "访问权限码（仅本次连接）"
+	spirit_dialogue_token.accessibility_name = "谷灵访问权限码"
+	spirit_dialogue_box.add_child(spirit_dialogue_token)
+	spirit_dialogue_message = LineEdit.new()
+	spirit_dialogue_message.max_length = 500
+	spirit_dialogue_message.placeholder_text = "问山谷里发生的事…"
+	spirit_dialogue_message.custom_minimum_size.y = 38
+	spirit_dialogue_message.accessibility_name = "向谷灵提问"
+	spirit_dialogue_box.add_child(spirit_dialogue_message)
+	spirit_dialogue_message.text_submitted.connect(func(_text: String): _submit_spirit_dialogue())
+	spirit_dialogue_message.text_changed.connect(func(_text: String): _refresh_spirit_dialogue_input())
+	spirit_dialogue_token.text_changed.connect(func(_text: String): _refresh_spirit_dialogue_input())
+	var actions := HBoxContainer.new()
+	spirit_dialogue_box.add_child(actions)
+	spirit_dialogue_status = _label(actions, "", 13, Art.FADED, true)
+	spirit_dialogue_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spirit_dialogue_send = _button(actions, "问一问", _submit_spirit_dialogue, "WoodButton", 16)
+	spirit_dialogue_abandon = _button(spirit_dialogue_box, "不再核对上一请求（可能已生效）", _abandon_spirit_dialogue, "QuietButton", 13)
+	spirit_dialogue_abandon.hide()
+	_brush_rule(pane, Art.MOSS, 47)
+
+func _toggle_spirit_notes() -> void:
+	spirit_notes.visible = not spirit_notes.visible
+	spirit_notes_button.text = "山居手记  " + ("−" if spirit_notes.visible else "＋")
+	_queue_layout()
+
+func set_spirit_dialogue_context(available: bool, token_required: bool, token_allowed: bool, model_enabled: bool, interventions: bool) -> void:
+	spirit_dialogue_available = available
+	spirit_dialogue_token_required = token_required
+	spirit_dialogue_token_allowed = token_allowed
+	spirit_dialogue_interventions = interventions
+	spirit_guard_enabled = false
+	spirit_guard_box.hide()
+	spirit_guard_latest.hide()
+	spirit_dialogue_busy = false
+	spirit_dialogue_pending = ""
+	spirit_dialogue_pending_hash = ""
+	spirit_dialogue_request_id = ""
+	spirit_dialogue_retry = false
+	spirit_dialogue_entries.clear()
+	spirit_dialogue_message.clear()
+	spirit_dialogue_token.clear()
+	spirit_dialogue_box.visible = available
+	spirit_dialogue_token.visible = available and token_required and token_allowed
+	spirit_notes.visible = not available
+	spirit_notes_button.text = "山居手记  " + ("−" if spirit_notes.visible else "＋")
+	spirit_dialogue_intro.text = "当前连接尚未开放谷灵问答，可翻阅已有客观手记。"
+	if available:
+		var mode := "模型理解 · 忙碌时使用客观事实" if model_enabled else "本地事实问答"
+		spirit_dialogue_intro.text = mode + ("\n询问山谷，或以神力改变世界。居民仍自主决定。" if interventions else "\n仅查询，不会改变世界。")
+	spirit_dialogue_status.text = "需通过 HTTPS 访问后才能输入权限码。" if available and token_required and not token_allowed else ("输入访问权限码后提问" if available and token_required else "听听山谷的近况")
+	_render_spirit_dialogue()
+	_refresh_spirit_dialogue_input()
+	_queue_layout()
+
+func _refresh_spirit_dialogue_input() -> void:
+	var ready := spirit_dialogue_available and not spirit_dialogue_busy and (not spirit_dialogue_token_required or spirit_dialogue_token_allowed)
+	var unresolved := spirit_dialogue_retry and (not spirit_dialogue_pending.is_empty() or not spirit_dialogue_pending_hash.is_empty())
+	var retype := unresolved and spirit_dialogue_pending.is_empty()
+	var message := spirit_dialogue_message.text.strip_edges()
+	var matches_hash := not retype or message.sha256_text() == spirit_dialogue_pending_hash
+	spirit_dialogue_message.editable = ready and (not unresolved or retype)
+	spirit_dialogue_token.editable = not spirit_dialogue_busy
+	spirit_dialogue_send.text = "请稍候" if spirit_dialogue_busy else ("核对／重试" if unresolved else "问一问")
+	spirit_dialogue_abandon.visible = spirit_dialogue_available and unresolved and not spirit_dialogue_busy
+	spirit_dialogue_send.disabled = not ready or message.is_empty() or not matches_hash or (spirit_dialogue_token_required and spirit_dialogue_token.text.strip_edges().is_empty())
+	spirit_guard_toggle.disabled = not ready or unresolved or not spirit_dialogue_message.text.strip_edges().is_empty() or (spirit_dialogue_token_required and spirit_dialogue_token.text.strip_edges().is_empty())
+	_queue_layout()
+
+func show_spirit_guard(available: bool, enabled: bool, latest: String) -> void:
+	var show_guard := available and spirit_dialogue_available and spirit_dialogue_interventions
+	if spirit_guard_box.visible == show_guard and spirit_guard_enabled == enabled and spirit_guard_latest.text == latest: return
+	spirit_guard_enabled = enabled
+	spirit_guard_box.visible = show_guard
+	spirit_guard_status.text = "守护 · 已开启" if enabled else "守护 · 未开启"
+	spirit_guard_toggle.text = "关闭守护" if enabled else "开启守护"
+	spirit_guard_latest.visible = not latest.is_empty()
+	spirit_guard_latest.text = latest
+	_refresh_spirit_dialogue_input()
+
+func _toggle_spirit_guard() -> void:
+	if spirit_guard_toggle.disabled or not spirit_guard_box.visible: return
+	spirit_dialogue_message.text = "关闭自主守护" if spirit_guard_enabled else "开启自主守护"
+	_refresh_spirit_dialogue_input()
+	_submit_spirit_dialogue()
+
+func _submit_spirit_dialogue() -> void:
+	if spirit_dialogue_send.disabled: return
+	var token := spirit_dialogue_token.text.strip_edges() if spirit_dialogue_token_required and spirit_dialogue_token_allowed else ""
+	var message := spirit_dialogue_pending if spirit_dialogue_retry and not spirit_dialogue_pending.is_empty() else spirit_dialogue_message.text.strip_edges()
+	if spirit_dialogue_retry:
+		if spirit_dialogue_request_id.is_empty() or message.sha256_text() != spirit_dialogue_pending_hash: return
+	else:
+		spirit_dialogue_request_id = Crypto.new().generate_random_bytes(16).hex_encode()
+	spirit_dialogue_requested.emit(message, token, spirit_dialogue_request_id)
+
+func _abandon_spirit_dialogue() -> void:
+	if spirit_dialogue_busy or not spirit_dialogue_retry: return
+	spirit_dialogue_abandoned.emit(spirit_dialogue_request_id)
+	spirit_dialogue_pending = ""
+	spirit_dialogue_pending_hash = ""
+	spirit_dialogue_request_id = ""
+	spirit_dialogue_retry = false
+	spirit_dialogue_message.clear()
+	spirit_dialogue_status.text = "上一请求可能已经生效，请先核对实际世界再发新指令。"
+	_refresh_spirit_dialogue_input()
+
+func recover_spirit_dialogue(message: String, request_id: String, message_hash: String) -> void:
+	spirit_dialogue_pending = message
+	spirit_dialogue_pending_hash = message_hash
+	spirit_dialogue_request_id = request_id
+	spirit_dialogue_retry = true
+	spirit_dialogue_message.text = message
+	if message.is_empty():
+		spirit_dialogue_status.text = "刷新前的请求结果未确认。请重新输入完全相同的原句后核对；本机未保存原文。"
+	else:
+		_append_spirit_dialogue("你", message, "上一请求未确认结果", Art.CLAY)
+		spirit_dialogue_status.text = "重试将核对同一请求，不重新施加已完成的神力。"
+	_refresh_spirit_dialogue_input()
+
+func begin_spirit_dialogue(message: String) -> void:
+	if not spirit_dialogue_retry or message != spirit_dialogue_pending:
+		_append_spirit_dialogue("你", message, "", Art.CLAY)
+	spirit_dialogue_pending = message
+	spirit_dialogue_pending_hash = message.sha256_text()
+	spirit_dialogue_retry = false
+	spirit_dialogue_busy = true
+	spirit_dialogue_status.text = "谷灵正在查阅…"
+	_refresh_spirit_dialogue_input()
+
+func finish_spirit_dialogue(answer: String, stamp: String, sources: Array[String]) -> void:
+	spirit_dialogue_busy = false
+	spirit_dialogue_retry = false
+	spirit_dialogue_pending = ""
+	spirit_dialogue_pending_hash = ""
+	spirit_dialogue_request_id = ""
+	spirit_dialogue_message.clear()
+	var evidence := stamp
+	if not sources.is_empty(): evidence += "\n事实来源：" + "、".join(sources)
+	_append_spirit_dialogue("谷灵", answer, evidence, Art.MOSS)
+	spirit_dialogue_status.text = "按实际结果反馈，可继续问。"
+	_refresh_spirit_dialogue_input()
+
+func fail_spirit_dialogue(reason: String, known_not_applied := false) -> void:
+	spirit_dialogue_busy = false
+	if known_not_applied:
+		spirit_dialogue_pending = ""
+		spirit_dialogue_pending_hash = ""
+		spirit_dialogue_request_id = ""
+	spirit_dialogue_retry = not spirit_dialogue_pending.is_empty() or not spirit_dialogue_pending_hash.is_empty()
+	spirit_dialogue_status.text = reason
+	_refresh_spirit_dialogue_input()
+
+func _append_spirit_dialogue(speaker: String, text: String, evidence: String, color: Color) -> void:
+	spirit_dialogue_entries.append({"speaker":speaker, "text":text, "evidence":evidence, "color":color})
+	while spirit_dialogue_entries.size() > 24: spirit_dialogue_entries.pop_front()
+	_render_spirit_dialogue()
+
+func _render_spirit_dialogue() -> void:
+	spirit_dialogue_history.clear()
+	if spirit_dialogue_entries.is_empty():
+		spirit_dialogue_history.push_color(Art.MOSS)
+		spirit_dialogue_history.add_text("现在天气怎样？\n林禾在哪里？\n还有多少浆果？" + ("\n\n让山谷下雨60分钟。\n给林禾增加10份浆果。\n谷灵可以施展哪些神力？" if spirit_dialogue_interventions else "") + "\n\n谷灵以实际世界事实和真实效果回应。")
+		spirit_dialogue_history.pop()
+		return
+	for entry in spirit_dialogue_entries:
+		spirit_dialogue_history.push_color(entry.color)
+		spirit_dialogue_history.push_font(Art.hand())
+		spirit_dialogue_history.add_text(entry.speaker + "\n")
+		spirit_dialogue_history.pop()
+		spirit_dialogue_history.pop()
+		spirit_dialogue_history.add_text(entry.text + "\n")
+		if not entry.evidence.is_empty():
+			spirit_dialogue_history.push_color(Art.FADED)
+			spirit_dialogue_history.push_font_size(13)
+			spirit_dialogue_history.add_text(entry.evidence + "\n")
+			spirit_dialogue_history.pop()
+			spirit_dialogue_history.pop()
+		spirit_dialogue_history.add_text("\n")
 
 func _build_resident_pane(pane: VBoxContainer) -> void:
 	pane.add_theme_constant_override("separation", 12)
@@ -583,7 +820,7 @@ func _visible_pane() -> String:
 
 func _refresh_drawer() -> void:
 	var visible_pane := _visible_pane()
-	var titles := {"people":"居民名录", "places":"场所", "settings":"观察设置", "spirit":"谷灵客观手记"}
+	var titles := {"people":"居民名录", "places":"场所", "settings":"观察设置", "spirit":"谷灵 · 问山"}
 	drawer_title.text = titles.get(visible_pane, "")
 	directory_back.visible = visible_pane == "resident"
 	settings_button.set_pressed_no_signal(active_pane == "settings")
@@ -815,13 +1052,3 @@ func show_spirit_almanac(available: bool, busy: bool, text: String) -> void:
 		spirit_almanac_text.text = text
 		spirit_almanac_text.visible = not text.is_empty()
 		_queue_layout()
-
-
-func show_spirit_life(available: bool, busy: bool, text: String) -> void:
-	var text_visible := not text.is_empty()
-	var layout_changed := spirit_life_button.visible != available or spirit_life_text.text != text or spirit_life_text.visible != text_visible
-	spirit_life_button.visible = available
-	spirit_life_button.disabled = busy
-	spirit_life_text.text = text
-	spirit_life_text.visible = text_visible
-	if layout_changed: _queue_layout()

@@ -31,6 +31,20 @@ static func timeline(world: Dictionary, history: Variant, left: Dictionary, righ
 	var shown := {}
 	for event in records:
 		if not event is Dictionary or not event.get("id") is String or shown.has(event.id): continue
+		var fact: Variant = event.get("valleySpiritEffect")
+		if fact is Dictionary and fact.get("effect") is Dictionary and fact.effect.get("type") == "resident.relationship":
+			var start: Variant = fact.effect.get("fromId")
+			var end: Variant = fact.effect.get("toId")
+			if start == end or not people.has(start) or not people.has(end) or counts.get(start, 0) >= PER_DIRECTION: continue
+			var detail: Variant = fact.get("detail")
+			var field: Variant = fact.effect.get("field")
+			var change := {"affection":0, "trust":0, "conflict":0}
+			if not detail is Dictionary or not change.has(field) or not _finite_score(detail.get("before")) or not _finite_score(detail.get("after")): continue
+			change[field] = int(detail.after) - int(detail.before)
+			result.append({"id":event.id, "at":_minute(event.get("at")), "from":start, "to":end, "note":"", "source":"divine", "source_at":_minute(event.get("at")), "origin":caption(event.get("text")), "change":change})
+			counts[start] = counts.get(start, 0) + 1
+			shown[event.id] = true
+			continue
 		var view: Variant = event.get("interpretation")
 		if not view is Dictionary: continue
 		var from: Variant = view.get("observerId")
@@ -55,6 +69,9 @@ static func timeline(world: Dictionary, history: Variant, left: Dictionary, righ
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.order < b.order if a.at == b.at else a.at > b.at)
 	return result
+
+static func _finite_score(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(value) and value == floor(value) and abs(value) <= 100
 
 static func _record(id: String, at: Variant, from: String, to: String, view: Dictionary, note: String, causes: Dictionary, person: Dictionary) -> Dictionary:
 	var source_id: Variant = view.get("sourceEventId")

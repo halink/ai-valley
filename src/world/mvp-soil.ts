@@ -3,6 +3,8 @@ import {agricultureInput,publishAgricultureGrowth,validateMvpAgriculture,agricul
 import type {Activity,World} from '../shared/types.js';
 import type {MvpSoilObservation,SoilAmounts,SoilPlot,SoilRates} from '../shared/mvp-soil.js';
 import {climateAtUs,climateThermalCuts,minuteToClimateUs,parseClimateUs} from './mvp-climate.js';
+import {activeSpiritWeather,spiritWeatherCuts,worldClimateAtUs} from './valley-spirit-weather.js';
+import type {MvpClimateSnapshot} from '../shared/mvp-climate.js';
 import {SOIL_DENOMINATOR as D,SOIL_GRID_US as GRID,SOIL_KEYS,soilPrefix} from './mvp-soil-solver.js';
 export {SOIL_DENOMINATOR,SOIL_GRID_US} from './mvp-soil-solver.js';
 export const SOIL_PARAMETERS='mvp-soil-v1;D=1440000000000000;grid=50000us;left-sample+thermal-component-cuts;micro-order=snow,melt,rain,evap,drain;rain=120*P*L;snow=120*P*(1000-L);L=clamp(50*Tdeci,0,1000);melt=120000*clamp(Tdeci,0,300);evap=6*(1000-RH)*(1000+wind);initial=50;cap=100;irrigation=30;cropUse=0';
@@ -14,12 +16,18 @@ function integer(v:unknown):bigint {if(typeof v!=='string'||v.length>40||!/^(0|[
 function seq(v:unknown):bigint {const n=integer(v);if(n<1n||n>1000000000000000000n)throw Error('soil_invalid_sequence');return n;}
 const grid=(us:bigint)=>us/GRID*GRID;
 const rateCache=new Map<string,SoilRates>();
+function sampleRates(c:MvpClimateSnapshot):SoilRates{
+ const p=BigInt(c.precipitationPermille),liquid=BigInt(Math.max(0,Math.min(1000,50*c.temperatureDeciC)));
+ return {rain:(120n*p*liquid).toString(),snow:(120n*p*(1000n-liquid)).toString(),melt:(120000n*BigInt(Math.max(0,Math.min(300,c.temperatureDeciC)))).toString(),evaporation:(6n*BigInt(1000-c.relativeHumidityPermille)*BigInt(1000+c.windPermille)).toString()};
+}
 export function soilRatesAt(seed:number,gridUs:string):SoilRates {
  const key=seed+':'+gridUs,cached=rateCache.get(key);if(cached)return {...cached};
  parseClimateUs(gridUs);
- const c=climateAtUs(seed,gridUs),p=BigInt(c.precipitationPermille),liquid=BigInt(Math.max(0,Math.min(1000,50*c.temperatureDeciC)));
- const result={rain:(120n*p*liquid).toString(),snow:(120n*p*(1000n-liquid)).toString(),melt:(120000n*BigInt(Math.max(0,Math.min(300,c.temperatureDeciC)))).toString(),evaporation:(6n*BigInt(1000-c.relativeHumidityPermille)*BigInt(1000+c.windPermille)).toString()};
+ const result=sampleRates(climateAtUs(seed,gridUs));
  if(rateCache.size>=512)rateCache.delete(rateCache.keys().next().value!);rateCache.set(key,Object.freeze(result));return {...result};
+}
+export function worldSoilRatesAt(w:World,sampleUs:string,proofThrough?:bigint):SoilRates{
+ return activeSpiritWeather(w,parseClimateUs(sampleUs),proofThrough)?sampleRates(worldClimateAtUs(w,sampleUs,proofThrough)):soilRatesAt(w.seed,sampleUs);
 }
 function initial():SoilAmounts {return {water:(50n*D).toString(),snow:'0',initial:(50n*D).toString(),rainIn:'0',snowIn:'0',melt:'0',irrigation:'0',evaporation:'0',drainage:'0'};}
 function checkAmounts(a:SoilAmounts,agriculture=false):void {
@@ -35,7 +43,17 @@ function cell(seed:number,at:bigint):{gridUs:string;sampleUs:string;cellEndUs:st
  for(const cut of cuts){if(cut<=at)sample=cut;else{next=cut;break;}}
  return {gridUs:g.toString(),sampleUs:sample.toString(),cellEndUs:next.toString()};
 }
-function newSegment(w:World,p:SoilPlot,at:bigint):void {const c=cell(w.seed,at);p.segment={startUs:at.toString(),endUs:at.toString(),...c,start:{...p.current},rates:soilRatesAt(w.seed,c.sampleUs),...(w.mvpSoil?.schemaVersion===2?{crop:agricultureInput(w,p.plotId,c.sampleUs)}:{})};}
+/** Keep the same fixed grid/thermal cuts and add only real intervention
+ * boundaries. Historical proofs may exclude commands accepted afterwards. */
+export function worldSoilWeatherCell(w:World,at:bigint,proofThrough?:bigint){
+ const c=cell(w.seed,at);let sample=BigInt(c.sampleUs),end=BigInt(c.cellEndUs);
+ for(const cut of spiritWeatherCuts(w,sample,end,proofThrough)){
+  if(cut<=at&&cut>sample)sample=cut;
+  else if(cut>at&&cut<end)end=cut;
+ }
+ return {...c,sampleUs:sample.toString(),cellEndUs:end.toString()};
+}
+function newSegment(w:World,p:SoilPlot,at:bigint):void {const c=worldSoilWeatherCell(w,at);p.segment={startUs:at.toString(),endUs:at.toString(),...c,start:{...p.current},rates:worldSoilRatesAt(w,c.sampleUs),...(w.mvpSoil?.schemaVersion===2?{crop:agricultureInput(w,p.plotId,c.sampleUs)}:{})};}
 export function resetSoilSegment(w:World,plotId:string):void {if(!w.mvpSoil)return;const p=w.mvpSoil.plots.find(p=>p.plotId===plotId);if(!p)throw Error('soil_missing_plot');newSegment(w,p,parseClimateUs(w.mvpSoil.lastUs));}
 export function upgradeSoilForAgriculture(w:World):void {const s=w.mvpSoil;if(!s||s.schemaVersion!==1)throw Error('soil_invalid_agriculture_upgrade');s.schemaVersion=2;s.integratorVersion=2;for(const p of s.plots){p.current={...p.current,cropUse:'0'};newSegment(w,p,parseClimateUs(s.lastUs));}}
 function executionNumber(id:unknown):bigint {if(typeof id!=='string'||!/^soil-water:[1-9][0-9]{0,17}$/.test(id))throw Error('soil_invalid_execution_id');return seq(id.slice(11));}
@@ -52,10 +70,10 @@ export function validateMvpSoil(w:World,minute=w.minute):void {
  for(const p of s.plots){
   if(!keys(p,['plotId','segment','current'])||typeof p.plotId!=='string'||ids.has(p.plotId)||!w.plots.some(plot=>plot.id===p.plotId)||!keys(p.segment,['startUs','endUs','gridUs','sampleUs','cellEndUs','start','rates',...(s.schemaVersion===2?['crop']:[])]))throw Error('soil_invalid_plot');ids.add(p.plotId);
   const g=parseClimateUs(p.segment.gridUs),start=parseClimateUs(p.segment.startUs),end=parseClimateUs(p.segment.endUs);
-  const c=cell(w.seed,start);
+  const c=worldSoilWeatherCell(w,start);
   if(g!==grid(start)||start<adopted||start>end||end!==last||(end>=parseClimateUs(c.cellEndUs)&&!(start===10000000000000000n&&end===start&&parseClimateUs(c.cellEndUs)===start))||p.segment.sampleUs!==c.sampleUs||p.segment.cellEndUs!==c.cellEndUs)throw Error('soil_invalid_segment');
   checkAmounts(p.segment.start,s.schemaVersion===2);checkAmounts(p.current,s.schemaVersion===2);
-  let rate=rates.get(p.segment.sampleUs);if(!rate){rate=soilRatesAt(w.seed,p.segment.sampleUs);rates.set(p.segment.sampleUs,rate);}
+  let rate=rates.get(p.segment.sampleUs);if(!rate){rate=worldSoilRatesAt(w,p.segment.sampleUs);rates.set(p.segment.sampleUs,rate);}
   if(!keys(p.segment.rates,['rain','snow','melt','evaporation'])||Object.keys(rate).some(k=>p.segment.rates[k as keyof SoilRates]!==rate![k as keyof SoilRates]))throw Error('soil_rate_mismatch');
   const coupled=s.schemaVersion===2?agriculturePrefix(p.segment.start as SoilAmounts&{cropUse:string},rate,end-start,p.segment.crop??null):null;
   const computed=coupled?.amounts??soilPrefix(p.segment.start,rate,end-start);
@@ -109,8 +127,8 @@ export function advanceMvpSoil(w:World,fromMinute:number):void {
  // runs never recompute a year's weather separately for each of the eight plots.
  let at=parseClimateUs(s.lastUs);
  while(at<target){
-  const c=cell(w.seed,at),boundary=parseClimateUs(c.cellEndUs),end=target<boundary?target:boundary;
-  const next=end===boundary?cell(w.seed,end):null,rate=next?soilRatesAt(w.seed,next.sampleUs):null;
+  const c=worldSoilWeatherCell(w,at),boundary=parseClimateUs(c.cellEndUs),end=target<boundary?target:boundary;
+  const next=end===boundary?worldSoilWeatherCell(w,end):null,rate=next?worldSoilRatesAt(w,next.sampleUs):null;
   for(const p of s.plots){
    if(s.schemaVersion===2){const result=agriculturePrefix(p.segment.start as SoilAmounts&{cropUse:string},p.segment.rates,end-parseClimateUs(p.segment.startUs),p.segment.crop??null);p.current=result.amounts;if(p.segment.crop&&result.progress!==null)publishAgricultureGrowth(w,p.plotId,result.progress,result.matureAtOffset===null?null:(parseClimateUs(p.segment.startUs)+BigInt(result.matureAtOffset)).toString());}
    else p.current=soilPrefix(p.segment.start,p.segment.rates,end-parseClimateUs(p.segment.startUs));p.segment.endUs=end.toString();

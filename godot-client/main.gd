@@ -11,7 +11,6 @@ const AgricultureObservation = preload("res://agriculture_observation.gd")
 const PreservationObservation = preload("res://preservation_observation.gd")
 const ValleySpirit = preload("res://valley_spirit.gd")
 const ValleySpiritArchive = preload("res://valley_spirit_archive.gd")
-const ValleySpiritLife = preload("res://valley_spirit_life.gd")
 const SoilObservation = preload("res://soil_observation.gd")
 const GardenObservation = preload("res://garden_observation.gd")
 const MovementFeed = preload("res://completed_movement.gd")
@@ -40,8 +39,9 @@ var spirit_almanac_open := false
 var spirit_almanac_request: HTTPRequest
 var spirit_almanac_next := 0
 var spirit_almanac_fresh_until := 0
-var spirit_life_context: Dictionary = {}
-var spirit_life_request: HTTPRequest
+var spirit_dialogue_context: Dictionary = {}
+var spirit_dialogue_request: HTTPRequest
+var spirit_dialogue_recovery: Dictionary = {}
 var relationship_history: Variant
 var selected_resident := ""
 var selected_building := ""
@@ -90,7 +90,8 @@ func _ready() -> void:
 	hud.place_labels_changed.connect(valley.set_place_labels)
 	hud.spirit_archive_requested.connect(_request_spirit_archive)
 	hud.spirit_almanac_requested.connect(_request_spirit_almanac)
-	hud.spirit_life_requested.connect(_request_spirit_life)
+	hud.spirit_dialogue_requested.connect(_request_spirit_dialogue)
+	hud.spirit_dialogue_abandoned.connect(_abandon_spirit_dialogue_recovery)
 	http = HTTPRequest.new()
 	http.timeout = 8.0
 	http.body_size_limit = 33554432
@@ -115,8 +116,9 @@ func _connect_server(origin: String) -> void:
 	busy = false
 	connected = false
 	active_endpoint = url
+	if spirit_dialogue_recovery.is_empty(): _restore_spirit_dialogue_recovery()
 	_set_archive_authority({})
-	_set_spirit_life_authority({})
+	_set_spirit_dialogue_context({})
 	movement_feed.reset()
 	resident_movement.reset()
 	valley.settle_motion()
@@ -169,7 +171,7 @@ func _received(result: int, code: int, _headers: PackedStringArray, body: Packed
 		return
 	if doorway_active:
 		_quarantine_pending_spirit_projection(parsed)
-		_quarantine_pending_spirit_life(parsed)
+		if _dialogue_authority(parsed) != spirit_dialogue_context: _set_spirit_dialogue_context({})
 		pending_snapshot = parsed
 		return
 	_apply_snapshot(parsed)
@@ -197,7 +199,22 @@ func _apply_snapshot(parsed: Dictionary) -> void:
 	source_tag = "世界已暂停" if mode.get("fault") == "unresolved_model_request" else ""
 	connected = true
 	_set_archive_authority(ValleySpiritArchive.authority(valley_spirit_snapshot))
-	_set_spirit_life_authority(ValleySpiritLife.context(parsed))
+	_set_spirit_dialogue_context(_dialogue_authority(parsed))
+	var guard: Variant = world.get("valleySpiritGuard")
+	var capability: Variant = parsed.get("valleySpiritDialogue")
+	var latest_guard := "最近守护 · " + str(capability.guardianLatest) if capability is Dictionary and capability.get("guardianLatest") is String else ""
+	# A normal public snapshot already contains a bounded recent event tail.
+	# Never require private historical data in that unauthenticated GET.
+	if latest_guard.is_empty() and spirit_dialogue_context.get("guardian") == true:
+		var events: Array = world.get("events", [])
+		for index in range(events.size() - 1, -1, -1):
+			var event: Variant = events[index]
+			if not event is Dictionary: continue
+			var fact: Variant = event.get("valleySpiritEffect")
+			if fact is Dictionary and fact.get("origin") == "guardian" and event.get("text") is String:
+				latest_guard = "最近可见守护 · " + str(event.text)
+				break
+	hud.show_spirit_guard(spirit_dialogue_context.get("guardian") == true, guard is Dictionary and guard.get("enabled") == true, latest_guard)
 	if not continuous:
 		notice_until = 0
 		hud.show_feedback("")
@@ -270,7 +287,7 @@ func _connection_lost(reason: String) -> void:
 	var was_connected := connected
 	connected = false
 	_set_archive_authority({})
-	_set_spirit_life_authority({})
+	_set_spirit_dialogue_context({})
 	relationship_history = null
 	movement_feed.reset()
 	resident_movement.reset()
@@ -603,49 +620,163 @@ func _spirit_almanac_received(result: int, code: int, _headers: PackedStringArra
 	spirit_almanac_fresh_until = 0 if display.is_empty() else Time.get_ticks_msec() + ALMANAC_FRESH_MS
 	hud.show_spirit_almanac(true, false, display if not display.is_empty() else "年鉴暂不可读。")
 
-func _quarantine_pending_spirit_life(parsed: Dictionary) -> void:
-	if not ValleySpiritLife.same_authority(spirit_life_context, ValleySpiritLife.context(parsed)):
-		_set_spirit_life_authority({})
 
-func _set_spirit_life_authority(next: Dictionary) -> void:
-	var stable := ValleySpiritLife.same_authority(spirit_life_context, next)
-	spirit_life_context = next
-	if stable: return
-	if spirit_life_request != null:
-		spirit_life_request.cancel_request()
-		spirit_life_request.queue_free()
-		spirit_life_request = null
-	hud.show_spirit_life(not next.is_empty(), false, "")
+func _dialogue_authority(parsed: Dictionary) -> Dictionary:
+	var marker: Variant = parsed.get("valleySpiritDialogue")
+	var view_world: Variant = parsed.get("world")
+	if not marker is Dictionary or marker.get("available") != true or not view_world is Dictionary:
+		return {}
+	var id: Variant = view_world.get("id")
+	if not id is String or id.is_empty(): return {}
+	return {"worldId":id, "endpoint":active_endpoint, "requiresToken":marker.get("requiresToken") == true, "model":marker.get("model") == true, "interventions":marker.get("interventions") == true, "guardian":marker.get("guardian") == true}
 
-func _request_spirit_life() -> void:
-	if not connected or spirit_life_context.is_empty() or spirit_life_request != null: return
+func _dialogue_token_transport() -> bool:
+	if active_endpoint.begins_with("https://"): return true
+	# Only the explicit loopback service can receive a bearer on cleartext.
+	var loopback := RegEx.new()
+	loopback.compile("^http://127\\.0\\.0\\.1:[0-9]{1,5}(?:/|$)")
+	return loopback.search(active_endpoint) != null
+
+func _set_spirit_dialogue_context(next: Dictionary) -> void:
+	if spirit_dialogue_context == next: return
+	if spirit_dialogue_request != null:
+		var previous := spirit_dialogue_request
+		spirit_dialogue_request = null
+		previous.cancel_request()
+		previous.queue_free()
+	spirit_dialogue_context = next
+	if not spirit_dialogue_recovery.is_empty() and (spirit_dialogue_recovery.get("endpoint") != active_endpoint or (not next.is_empty() and spirit_dialogue_recovery.get("worldId") != next.get("worldId"))):
+		_clear_spirit_dialogue_recovery()
+	hud.set_spirit_dialogue_context(not next.is_empty(), next.get("requiresToken") == true, _dialogue_token_transport(), next.get("model") == true, next.get("interventions") == true)
+	if not next.is_empty() and not spirit_dialogue_recovery.is_empty():
+		hud.recover_spirit_dialogue(str(spirit_dialogue_recovery.get("message", "")), str(spirit_dialogue_recovery.requestId), str(spirit_dialogue_recovery.get("messageHash", "")))
+
+# Per-tab, same-origin recovery metadata only; neither the permission code nor
+# any dialogue text is ever written to browser storage. If storage is blocked,
+# the in-memory retry remains available until the page is closed.
+func _spirit_recovery_key() -> String:
+	return JSON.stringify("ai-valley-pending-dialogue-v1:" + active_endpoint.sha256_text())
+
+func _remember_spirit_dialogue_recovery() -> void:
+	if not OS.has_feature("web"): return
+	var metadata := {"worldId":spirit_dialogue_recovery.worldId, "endpoint":active_endpoint, "requestId":spirit_dialogue_recovery.requestId, "messageHash":spirit_dialogue_recovery.messageHash}
+	JavaScriptBridge.eval("(function(){try{sessionStorage.setItem(" + _spirit_recovery_key() + "," + JSON.stringify(JSON.stringify(metadata)) + ")}catch(_e){}})()")
+
+func _restore_spirit_dialogue_recovery() -> void:
+	if not OS.has_feature("web"): return
+	var raw: Variant = JavaScriptBridge.eval("(function(){try{return sessionStorage.getItem(" + _spirit_recovery_key() + ")||''}catch(_e){return ''}})()")
+	if not raw is String or raw.length() > 4096 or raw.is_empty(): return
+	var meta: Variant = JSON.parse_string(raw)
+	if not meta is Dictionary or meta.size() != 4 or meta.get("endpoint") != active_endpoint or not meta.get("worldId") is String or meta.worldId.is_empty() or meta.worldId.length() > 500 or not meta.get("requestId") is String or not meta.get("messageHash") is String: return
+	var request_pattern := RegEx.new()
+	request_pattern.compile("\\A[A-Za-z0-9._:-]{16,80}\\z")
+	var digest_pattern := RegEx.new()
+	digest_pattern.compile("\\A[0-9a-f]{64}\\z")
+	if request_pattern.search(meta.requestId) == null or digest_pattern.search(meta.messageHash) == null: return
+	spirit_dialogue_recovery = meta
+
+func _clear_spirit_dialogue_recovery() -> void:
+	spirit_dialogue_recovery = {}
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(function(){try{sessionStorage.removeItem(" + _spirit_recovery_key() + ")}catch(_e){}})()")
+
+func _abandon_spirit_dialogue_recovery(request_id: String) -> void:
+	if spirit_dialogue_recovery.get("requestId") == request_id:
+		_clear_spirit_dialogue_recovery()
+
+func _request_spirit_dialogue(message: String, token: String, request_id: String) -> void:
+	if not connected or spirit_dialogue_context.is_empty() or spirit_dialogue_request != null: return
+	if spirit_dialogue_context.get("endpoint") != active_endpoint or spirit_dialogue_context.get("worldId") != world.get("id"): return
+	if message.is_empty():
+		hud.fail_spirit_dialogue("请输入想询问的事情。")
+		return
+	var recovering := not spirit_dialogue_recovery.is_empty()
+	if recovering and (spirit_dialogue_recovery.get("requestId") != request_id or spirit_dialogue_recovery.get("messageHash") != message.sha256_text()):
+		hud.fail_spirit_dialogue("上一请求结果未确认；请按原句和原标识核对，或明确放弃恢复。")
+		return
+	var headers := PackedStringArray(["Content-Type: application/json"])
+	if spirit_dialogue_context.get("requiresToken") == true:
+		var bearer := RegEx.new()
+		bearer.compile("\\A[A-Za-z0-9._~+/-]+={0,2}\\z")
+		if not _dialogue_token_transport() or token.length() < 32 or token.length() > 256 or bearer.search(token) == null:
+			hud.fail_spirit_dialogue("请通过安全连接输入有效的访问权限码。")
+			return
+		headers.append("Authorization: Bearer " + token)
 	var request := HTTPRequest.new()
-	request.timeout = 6.0
+	request.timeout = 40.0
 	request.body_size_limit = 65536
 	request.max_redirects = 0
 	add_child(request)
-	spirit_life_request = request
-	request.request_completed.connect(_spirit_life_received.bind(request, spirit_life_context.duplicate()))
-	hud.show_spirit_life(true, true, "正在查阅生活年鉴…")
-	var endpoint := active_endpoint + "/ai-town/api/valley-spirit/almanac/life/latest?worldId=" + str(spirit_life_context.worldId).uri_encode()
-	if request.request(endpoint) != OK:
-		_spirit_life_received(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray(), request, spirit_life_context)
+	spirit_dialogue_request = request
+	var expected := spirit_dialogue_context.duplicate()
+	request.request_completed.connect(_spirit_dialogue_received.bind(request, expected, recovering))
+	hud.begin_spirit_dialogue(message)
+	spirit_dialogue_recovery = {"worldId":expected.worldId, "endpoint":active_endpoint, "message":message, "requestId":request_id, "messageHash":message.sha256_text()}
+	_remember_spirit_dialogue_recovery()
+	var payload := JSON.stringify({"worldId":expected.worldId, "message":message, "requestId":request_id})
+	if request.request(active_endpoint + "/ai-town/api/valley-spirit/dialogue", headers, HTTPClient.METHOD_POST, payload) != OK:
+		_spirit_dialogue_received(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray(), request, expected, recovering)
 
-func _spirit_life_received(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, request: HTTPRequest, expected: Dictionary) -> void:
-	if request != spirit_life_request: return
-	spirit_life_request = null
+func _spirit_dialogue_received(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, request: HTTPRequest, expected: Dictionary, recovering: bool) -> void:
+	if request != spirit_dialogue_request: return
+	spirit_dialogue_request = null
 	request.queue_free()
-	if not connected or not ValleySpiritLife.same_authority(expected, spirit_life_context):
+	if not connected or expected != spirit_dialogue_context or expected.get("worldId") != world.get("id") or expected.get("endpoint") != active_endpoint:
 		return
-	var text := ""
-	if result == HTTPRequest.RESULT_SUCCESS and code == 200:
-		text = ValleySpiritLife.presentation(JSON.parse_string(body.get_string_from_utf8()), spirit_life_context)
-	if text.is_empty():
-		# The attached view denied the latest read or its response was not current.
-		# Do not offer cached data; only a newly received marker can restore access.
-		_set_spirit_life_authority({})
+	if result != HTTPRequest.RESULT_SUCCESS:
+		hud.fail_spirit_dialogue("此次查询未完成，可以重试。")
 		return
-	hud.show_spirit_life(true, false, text)
+	if code == 401 or code == 403:
+		# This rejection only describes THIS HTTP attempt, not an earlier attempt
+		# whose successful commit/reply could have been interrupted.
+		hud.fail_spirit_dialogue("需要访问权限；请核对权限码后使用原请求核查。")
+		return
+	var response: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not response is Dictionary or response.get("mode") not in ["facts", "model"] or not response.get("answer") is String:
+		hud.fail_spirit_dialogue("没有收到可读的事实答复，可以重试。")
+		return
+	var response_world: Variant = response.get("worldId")
+	if response_world != null and response_world != expected.worldId:
+		hud.fail_spirit_dialogue("世界已变化，请等待新的快照。")
+		return
+	var answer: String = response.answer
+	if answer.strip_edges().is_empty() or answer.length() > 8192:
+		hud.fail_spirit_dialogue("没有收到可读的事实答复，可以重试。")
+		return
+	var status: Variant = response.get("status")
+	if (code == 400 and status == "invalid") or (code == 503 and status == "unavailable"):
+		var known_not_applied := code == 400 and not recovering
+		if known_not_applied: _clear_spirit_dialogue_recovery()
+		hud.fail_spirit_dialogue(answer.left(240), known_not_applied)
+		return
+	if code != 200 or status not in ["answered", "unknown"] or response_world != expected.worldId:
+		hud.fail_spirit_dialogue("此次查询未完成，可以重试。")
+		return
+	var minute: Variant = response.get("atMinute")
+	var revision: Variant = response.get("revision")
+	var source_values: Variant = response.get("sources")
+	if not _dialogue_number(minute) or not _dialogue_number(revision) or not source_values is Array or source_values.size() > 32:
+		hud.fail_spirit_dialogue("答复的事实依据格式有误，可以重试。")
+		return
+	var sources: Array[String] = []
+	for item in source_values:
+		if not item is String or item.length() > 512:
+			hud.fail_spirit_dialogue("答复的事实依据格式有误，可以重试。")
+			return
+		sources.append(item)
+	var stamp := Snapshot.world_summary({"minute":minute}).get_slice("\n", 0).trim_suffix("（世界时间）")
+	stamp += " · 快照 %d" % int(revision)
+	stamp += " · 模型解读" if response.get("mode") == "model" else " · 客观事实"
+	var effect: Variant = response.get("effect")
+	if effect is Dictionary:
+		var labels := {"applied":"神力已施加", "scheduled":"神力已安排", "duplicate":"已核对原神力", "rejected":"神力未施加"}
+		stamp += " · " + str(labels.get(effect.get("status"), "效果未知"))
+	elif status == "unknown": stamp += " · 记录不足"
+	_clear_spirit_dialogue_recovery()
+	hud.finish_spirit_dialogue(answer, stamp, sources)
+
+func _dialogue_number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(value) and value >= 0 and value <= 9007199254740991
 
 func _update_hud() -> void:
 	hud.show_spirit(ValleySpirit.text(valley_spirit_snapshot, connected))
@@ -734,7 +865,7 @@ func _update_place_card() -> void:
 	if connected and not selected_plot.is_empty():
 		var plot := _plot(selected_plot)
 		if not plot.is_empty():
-			hud.show_place(selected_plot, GardenObservation.title(world, plot), GardenObservation.details(world, plot, not environment_preview.is_empty() or (world.get("mode") == "validation" and world.has("mvpClimate")), agriculture_observation.get("plots", {}).get(selected_plot, {})) + SoilObservation.details(soil_observation.get(selected_plot, {})), false)
+			hud.show_place(selected_plot, GardenObservation.title(world, plot), GardenObservation.details(world, plot, (not environment_preview.is_empty() and environment_preview.get("legacyWeather") != true) or (world.get("mode") == "validation" and world.has("mvpClimate")), agriculture_observation.get("plots", {}).get(selected_plot, {})) + SoilObservation.details(soil_observation.get(selected_plot, {})), false)
 			return
 	if building.is_empty() or not connected:
 		hud.show_place("", "", "", false)

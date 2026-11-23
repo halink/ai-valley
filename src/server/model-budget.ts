@@ -10,7 +10,8 @@ export class ModelBudget {
   this.prune(now);
  }
 
- reserve(now:number,input:number,output:number):ModelCharge|null{
+ reserve(now:number,input:number,output:number,headroom:{requests?:number;tokens?:number}={}):ModelCharge|null{
+  if([headroom.requests??0,headroom.tokens??0].some(n=>!Number.isSafeInteger(n)||n<0))throw Error('model_budget_invalid_headroom');
   this.prune(now);
   const start=now-WINDOW;
   let requests=0,tokens=0;
@@ -19,7 +20,7 @@ export class ModelBudget {
    if(charge.startedAt>start||charge.finishedAt===undefined)tokens+=charge.input;
    if(charge.finishedAt===undefined||charge.finishedAt>start)tokens+=charge.output;
   }
-  if(this.rpm!==null&&requests>=this.rpm||this.tpm!==null&&tokens+input+output>this.tpm)return null;
+  if(this.rpm!==null&&requests+1+(headroom.requests??0)>this.rpm||this.tpm!==null&&tokens+input+output+(headroom.tokens??0)>this.tpm)return null;
   const charge={startedAt:now,input,output};
   this.charges.push(charge);
   return charge;

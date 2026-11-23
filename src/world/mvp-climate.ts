@@ -126,6 +126,7 @@ function daylight(us:bigint,cloud:number):number {
   ?lerp(0,1000,within-morning,noon-morning):lerp(1000,0,within-noon,evening-noon);
  return Number(roundRatio(BigInt(clear)*BigInt(10000-7*cloud),10000n));
 }
+export const climateDaylightAtUs=(atUs:string,cloud:number)=>daylight(parseClimateUs(atUs),cloud);
 
 /** Pure snapshot at the existing world's committed endpoint. No World writes,
  * personal knowledge, persistent rain receipts, soil or production effects. */

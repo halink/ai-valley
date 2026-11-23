@@ -1,4 +1,4 @@
-import {captureNativeShelterEntries,type NativeShelterEntry} from '../world/mvp-native-shelter-entry.js';
+import {type NativeShelterEntry} from '../world/mvp-native-shelter-entry.js';
 import {captureAgedGroundApproach,hasAgedGroundApproachCapture,isDeclinedAgedGroundRacePickup,selectAgedGroundApproach,stoppedCurrentAgedGroundApproach,type AgedGroundApproachPlan,type AgedGroundApproachWitness} from '../world/mvp-native-aged-ground-approach.js';
 import {captureOrdinaryAgedGroundDiscovery,prepareOrdinaryNativePickupIntents,prepareOrdinaryNativeGroundApproach,type OrdinaryAgedGroundNativePickupRead,type OrdinaryAgedGroundDiscoveryRead,type NativeOrdinaryAgedDiscovery} from '../world/mvp-ordinary-aged-ground-discovery.js';
 import {AGED_DINING_INVALID,AGED_EAT_INVALID,type NativeAgedEatCompletion,captureMvpNativeAgedEat,hasDisposableAgedDiningCapture,selectMvpNativeAgedEat,wasDisposableAgedDiningSeatDecline,type NativeAgedEatSelection} from '../world/mvp-aged-fruit-native-eat.js';
@@ -8,11 +8,14 @@ import {captureMvpNativeObservationPhase} from '../world/mvp-native-observation-
 import {planMvpFallenFruitAdjacentApproach,unsafeMvpApproachEndpoint} from './valley-spirit-mvp-fallen-fruit-approach.js';
 import {observeMvpFallenFruit} from '../world/mvp-fallen-fruit-resident.js';
 import {captureAddressedSpeech,ORDINARY_NATIVE_GREETING_LINE,type AddressedSpeechObservation} from '../world/addressed-speech.js';
-import type {ValleySpiritPublishedLifeView} from './valley-spirit-life-publisher.js';
-import {ORDINARY_NATIVE_HEARING_VIEW,ORDINARY_NATIVE_MEAL_VIEW,ORDINARY_NATIVE_SHELTER_VIEW,type OrdinaryNativeHearingLifeView,type OrdinaryNativeMealLifeView,type OrdinaryNativeShelterLifeView} from './valley-spirit-ordinary-meal-editorial.js';
 import {captureValleySpiritMvpMealStep,type ValleySpiritMvpMealWitness} from './valley-spirit-meal-custody.js';
-import {parseValleySpiritAlmanacId,parseValleySpiritTopicWindow,type ValleySpiritPublicReaders} from './valley-spirit-reader.js';
+import {parseValleySpiritAlmanacId,type ValleySpiritPublicReaders} from './valley-spirit-reader.js';
 import {parseWeatherArchiveQuery,publicWeatherProjection,type PublicWeatherFact,type ValleySpiritJournal} from './valley-spirit.js';
+import {createValleySpiritDialogueHttp,type ValleySpiritDialogueAccess} from './valley-spirit-dialogue-http.js';
+import {applyValleySpiritEffect,type ValleySpiritEffect,type ValleySpiritEffectResult} from '../world/valley-spirit-intervention.js';
+import {capValleySpiritAdvance,finishValleySpiritAdvance,runValleySpiritGuardian} from '../world/valley-spirit-guardian.js';
+import {gameMinutesFromWall} from '../world/time.js';
+import {emitLedgerEvent} from '../world/events.js';
 import {mvpMealObservation} from './mvp-meal-observation.js';
 import {seasonalPersonalWeather} from './mvp-seasonal-context.js';
 import {personallyFeelsRain,shelterRoomWithinIdleTime,MVP_IDLE_WAIT_MINUTES} from '../world/mvp-shelter.js';
@@ -20,7 +23,7 @@ import {preservationPreparation} from './mvp-preservation-policy.js';
 import {adoptMvpPreservation,preservationObservation,validateMvpPreservation} from '../world/mvp-preservation.js';
 import {mvpNutritionBuffer,mvpEdibleQuantity} from './mvp-nutrition-buffer.js';
 import {goods} from '../shared/items.js';
-import {adoptMvpAgriculture,agricultureObservation,agricultureReason,plantTarget,canSow,agriculturePlot} from '../world/mvp-agriculture.js';
+import {adoptMvpAgriculture,agricultureObservation,agricultureReason,plantTarget,canSow} from '../world/mvp-agriculture.js';
 import {CULTIVARS,cultivarKeys,temperatureFactor} from '../shared/mvp-agriculture.js';
 import {adoptMvpSoil,soilObservation} from '../world/mvp-soil.js';
 import {adoptMvpResources,captureMvpFruitFlowStep,captureMvpFruitRenewalStep,mvpResourceItem,type MvpFruitRenewalWitness,type MvpFruitFlowBatch} from '../world/mvp-resources.js';
@@ -42,7 +45,7 @@ import {enableCompletedMovement,forkCompletedMovement,completedMovementSnapshot,
  * engine owns pathfinding, needs, elapsed work and resource/food settlement.
  * This is NOT LLM autonomy, a formal save, or a longevity acceptance run. */
 import {createHash,randomUUID} from 'node:crypto';
-import {createServer,type Server,type IncomingMessage} from 'node:http';
+import {createServer,type Server} from 'node:http';
 import {createWorld} from '../world/seed.js';
 import {stepWorld,submitPlan,planStartError} from '../world/engine.js';
 import {distance,same} from '../world/navigation.js';
@@ -271,7 +274,7 @@ function calendarSeason(w:World){return ['spring','summer','autumn','winter'][Ma
 type SessionWeatherReading=Pick<PublicWeatherFact,'minute'|'condition'|'temperatureDeciC'|'relativeHumidityPermille'>;
 type SessionWeather={schemaVersion:1;worldId:string;worldRevision:number;atMinute:number;readings:SessionWeatherReading[]};
 
-interface RuleMinuteCapture {sealedReplayFruitFlow?:true;meals:boolean;fruitFlow:boolean;fruitRenewal:boolean;addressedSpeech:boolean;}
+interface RuleMinuteCapture {sealedReplayFruitFlow?:true;meals:boolean;fruitFlow:boolean;fruitRenewal:boolean;addressedSpeech:boolean;ordinary?:true;}
 /** Existing resident choices and exactly one engine minute on an existing
  * detached draft. No caller-supplied action, commit, split tick or delivery. */
 function advanceMvpRuleMinuteDraft(world:World,current:World,serial:number,decisions:Record<string,number>,capture:RuleMinuteCapture,approach?:NonNullable<ReturnType<typeof planMvpFallenFruitAdjacentApproach>>){
@@ -308,6 +311,7 @@ function advanceMvpRuleMinuteDraft(world:World,current:World,serial:number,decis
  // Keep the engine's rejected action (no inventory credit), then let the
  // next tick choose from current stock instead of freezing the whole demo.
  const gathering=new Map(world.residents.map(r=>[r.id,r.activity?.action]));
+ const attempted= capture.ordinary?new Set(world.residents.filter(r=>r.activity||r.plan).map(r=>r.id)):undefined;
  const shelterWorkers=new Set(world.residents.filter(r=>r.activity?.action.type==='mvpShelter'||r.plan?.actions[0]?.type==='mvpShelter').map(r=>r.id));
  const activityPlans=new Map(world.residents.map(r=>[r.id,r.activity?.planId]));
  const ownedDiningPlans=hasDisposableAgedDiningCapture(world)?new Map(world.residents.filter(r=>r.activity?.action.type==='mvpAgedFruitEat'||
@@ -334,6 +338,16 @@ function advanceMvpRuleMinuteDraft(world:World,current:World,serial:number,decis
   speech=captureAddressedSpeech(world,advanceObservedEngine);
  else advanceObservedEngine();
  for(const failed of world.residents.filter(r=>r.lastFailure)){
+  // A rejected action is a normal gameplay outcome (including a stock or
+  // terrain change made by the spirit). The engine has already rejected the
+  // action and released its plan; let the same resident decide again next
+  // minute. Missing definition versions and thrown world invariants still
+  // stop the session. The historical sealed evidence paths remain strict.
+  if(capture.ordinary&&failed.lastFailure!=='行为引用的定义版本不存在'&&!failed.plan&&!failed.activity){
+   if(attempted?.has(failed.id))emitLedgerEvent(world,{kind:'action',actors:[failed.id],place:failed.at,
+    text:`${failed.name}原行动未能完成：${failed.lastFailure}；将依据当前条件自行重新选择。`});
+   continue;
+  }
   if(ownedDiningPlans&&wasDisposableAgedDiningSeatDecline(world,failed,ownedDiningPlans.get(failed.id)))continue;
   if(approachPlans&&(stoppedCurrentAgedGroundApproach(world,failed,approachPlans.get(failed.id))||
    isDeclinedAgedGroundRacePickup(world,failed,approachPlans.get(failed.id))))continue;
@@ -490,17 +504,6 @@ export function prepareSealedMvpFruitCreditMinute(current:World,sourceId:string)
  return next&&witnesses?.length===1?{...next,witness:witnesses[0]}:null;
 }
 
-const postCommitFruitFlows=new WeakMap<MvpFruitFlowBatch,{sessionToken:symbol;deliveredSequence:number}>();
-/** Exact in-process delivery from the session's trusted commit callback.
- * Not a database receipt or a verifier for a caller-supplied commit backend. */
-export function isPostCommitMvpFruitFlow(value:unknown):value is MvpFruitFlowBatch {
- return typeof value==='object'&&value!==null&&postCommitFruitFlows.has(value as MvpFruitFlowBatch);
-}
-/** A cloned world cannot extend observations from a different session. */
-export function followsPostCommitMvpFruitFlow(previous:MvpFruitFlowBatch,next:MvpFruitFlowBatch):boolean {
- const before=postCommitFruitFlows.get(previous),after=postCommitFruitFlows.get(next);
- return !!before&&!!after&&before.sessionToken===after.sessionToken&&after.deliveredSequence===before.deliveredSequence+1;
-}
 export type DisposableNativePickupWitness=Readonly<{
  residentId:string;effectId:string;discoveryId:string;planId:string;settledUs:string;startedAt:number;
 }>;
@@ -541,15 +544,15 @@ export function isAtomicNativeMealMinute(previous:World,draft:World):boolean{
  const observed=atomicNativeMealMinutes.get(draft);
  return !!observed&&observed.before===sameSaveWorldFingerprint(previous)&&observed.after===sameSaveWorldFingerprint(draft);
 }
-export function createMvpSession(options:{observeSessionWeather?:true;world?:World;commit?:(world:World,previousRevision:number,speech?:AddressedSpeechObservation,atomicMeals?:readonly ValleySpiritMvpMealWitness[])=>void;persistent?:boolean;captureAddressedSpeechCustody?:true;captureAtomicShelterEntries?:true;captureSameSaveNativeWeather?:true;captureAtomicNativeMeals?:true;captureAtomicNativeFruitRenewal?:true;captureAtomicNativeFruitLot?:true;captureNativeEmptyGroundMinute?:true;privateAgedGroundDiscovery?:OrdinaryAgedGroundNativePickupRead;privateReadHeldAgedEat?:(head:{worldId:string;revision:number;atUs:string})=>NativeAgedEatSelection|null;observeCommittedMeals?:(witnesses:readonly ValleySpiritMvpMealWitness[])=>void;observeCommittedFruitRenewal?:(witnesses:readonly MvpFruitRenewalWitness[])=>void;observeCommittedFruitFlow?:(flow:MvpFruitFlowBatch)=>void}={}){
- const fruitFlowSessionToken=Symbol();let deliveredFruitFlowSequence=0;
+export function createMvpSession(options:{observeSessionWeather?:true;world?:World;commit?:(world:World,previousRevision:number)=>void;persistent?:boolean}={}){
+ if(Object.keys(options).some(k=>!['observeSessionWeather','world','commit','persistent'].includes(k)))throw Error('mvp_session_unsupported_private_options');
  let world=structuredClone(options.world??createMvpWorld());
  if(options.world)inheritReceiptHistory(options.world,world);
  const initialRevision=world.revision;
  const climateAdopted=adoptMvpClimate(world),soilAdopted=adoptMvpSoil(world),agricultureAdopted=adoptMvpAgriculture(world),preservationAdopted=adoptMvpPreservation(world);
  if(climateAdopted||soilAdopted||agricultureAdopted||preservationAdopted){world.revision++;options.commit?.(world,initialRevision);}
  enableCompletedMovement(world);
- let serial=0,fault:string|null=null;
+ let serial=0,fault:string|null=null,wallRemainder=0;
  const decisions:Record<string,number>={};
  // Session observations never mint archive or life authority and never persist.
  const observesWeather=options.observeSessionWeather===true&&!options.world&&!options.persistent&&!options.commit;
@@ -582,166 +585,86 @@ export function createMvpSession(options:{observeSessionWeather?:true;world?:Wor
   if(fault||world.clock.paused)return;
   try{
    for(let tick=0;tick<minutes;tick++){
+    if(world.clock.paused||capValleySpiritAdvance(world,1)<1-1e-9)break;
     const current=world,previousSerial=serial,previousDecisions={...decisions};
     const draft=structuredClone(current);inheritReceiptHistory(current,draft);forkCompletedMovement(current,draft);
     world=draft;
     try{
-    const asideShelter=()=>advanceMvpRuleMinuteDraft(world,current,serial,decisions,{
-     meals:!!(options.persistent&&options.commit&&(options.captureAtomicNativeMeals||options.observeCommittedMeals)),
-     fruitFlow:!!(options.persistent&&options.commit&&(options.observeCommittedFruitFlow||options.captureAtomicNativeFruitLot)),
-     fruitRenewal:!!(options.persistent&&options.commit&&(options.observeCommittedFruitRenewal||options.captureAtomicNativeFruitRenewal)),
-     addressedSpeech:!!(options.persistent&&options.commit&&options.captureAddressedSpeechCustody),
-    });
-    let shelterEntries:readonly NativeShelterEntry[]|undefined;
-    const advanceNative=()=>{
-     if(!options.captureAtomicShelterEntries)return asideShelter();
-     const captured=captureNativeShelterEntries(world,asideShelter);
-     shelterEntries=captured.entries;
-     return captured.result;
-    };
-    const owned=options.persistent&&options.commit?options.privateAgedGroundDiscovery:undefined;
-    const head={worldId:current.id,revision:current.revision,atUs:minuteToClimateUs(current.minute)};
-    const priorApproach=owned?.readExactCurrentApproach?.(head)??null;
-    const intents=owned?prepareOrdinaryNativePickupIntents(current,owned):undefined;
-    const approachIntents=owned&&!priorApproach&&!intents?.size?prepareOrdinaryNativeGroundApproach(current,owned):new Map();
-    const advanceObserved=()=>owned?captureOrdinaryAgedGroundDiscovery(world,owned,advanceNative):{result:advanceNative(),observed:undefined};
-    const wrapped=()=>priorApproach||approachIntents.size?captureAgedGroundApproach(world,approachIntents,priorApproach,advanceObserved):
-     {result:advanceObserved(),witness:undefined};
-    const pickup=intents?.size?captureMvpNativeAgedPickup(world,intents,wrapped):null;
-    if(intents?.size&&!pickup)throw Error('disposable_native_pickup_scope_conflict');
-    const scope=options.persistent&&options.commit?options.privateReadHeldAgedEat?.({worldId:current.id,revision:current.revision,atUs:minuteToClimateUs(current.minute)}):null;
-    if(scope&&pickup)throw Error('disposable_native_dual_custody');
-    const eating=scope?captureMvpNativeAgedEat(world,scope,wrapped):null;
-    if(scope&&!eating)throw Error('disposable_native_eating_scope_conflict');
-    const route=pickup?pickup.result:eating?eating.result:wrapped(),scoped=route.result;
-    const chosen=pickup?.completion,selected=chosen?intents?.get(chosen.residentId):undefined;
-    if(chosen&&!selected)throw Error('disposable_native_pickup_missing_selection');
-    const groundPickup=chosen&&selected?Object.freeze({...chosen,effectId:selected.effectId,discoveryId:selected.discoveryId}):undefined;
-    const minute=scoped.result;
+    runValleySpiritGuardian(world);
+    const minute=advanceMvpRuleMinuteDraft(world,current,serial,decisions,{meals:false,fruitFlow:false,fruitRenewal:false,addressedSpeech:false,ordinary:true});
     serial=minute.serial;
-    const {speech,witnesses,renewal,fruitFlow}=minute;
-    if(options.persistent&&options.commit&&options.captureSameSaveNativeWeather)sealNativeWeatherMinute(current,world);
-    if(options.persistent&&options.commit&&shelterEntries?.length&&world.minute===current.minute+1)
-     nativeShelterEntryMinutes.set(world,Object.freeze({before:sameSaveWorldFingerprint(current),after:sameSaveWorldFingerprint(world),entries:shelterEntries}));
-    if(options.persistent&&options.commit&&options.captureAddressedSpeechCustody&&speech?.receipts.length&&world.minute===current.minute+1)
-     nativeAddressedSpeechMinutes.set(world,Object.freeze({before:sameSaveWorldFingerprint(current),after:sameSaveWorldFingerprint(world),proof:speech}));
-    const atomic=options.persistent&&options.commit&&options.captureAtomicNativeMeals;
-    if(atomic&&witnesses.length&&world.minute===current.minute+1)
-     atomicNativeMealMinutes.set(world,Object.freeze({before:sameSaveWorldFingerprint(current),after:sameSaveWorldFingerprint(world)}));
-    if(options.persistent&&options.commit&&(options.captureNativeEmptyGroundMinute||options.captureAtomicNativeFruitLot||options.captureAtomicNativeFruitRenewal&&renewal.length))
-     atomicNativeRenewalMinutes.set(world,Object.freeze({before:sameSaveWorldFingerprint(current),after:sameSaveWorldFingerprint(world),renewal,flow:fruitFlow,groundObserved:scoped.observed,groundPickup,agedEaten:eating?.completion??undefined,agedEatingScope:scope??undefined,agedApproach:route.witness}));
-    try{
-     if(atomic)options.commit?.(world,current.revision,speech,witnesses);
-     else if(speech?.receipts.length)options.commit?.(world,current.revision,speech);
-     else options.commit?.(world,current.revision);
-    }finally{
-     if(options.captureSameSaveNativeWeather)sameSaveNativeWeatherMinutes.delete(draft);
-     if(options.captureAtomicNativeMeals)atomicNativeMealMinutes.delete(draft);
-     if(options.captureAddressedSpeechCustody)nativeAddressedSpeechMinutes.delete(draft);
-     if(options.captureAtomicShelterEntries)nativeShelterEntryMinutes.delete(draft);
-     if(options.captureAtomicNativeFruitRenewal||options.captureAtomicNativeFruitLot||options.captureNativeEmptyGroundMinute)atomicNativeRenewalMinutes.delete(draft);
-    }
+    finishValleySpiritAdvance(world);
+    options.commit?.(world,current.revision);
     try{observeCommittedWeather();}catch{sessionWeather=undefined;}
-    if(witnesses.length)try{options.observeCommittedMeals?.(witnesses);}catch{/* committed world is independent */}
-    if(renewal.length)try{options.observeCommittedFruitRenewal?.(renewal);}catch{/* committed world is independent */}
-    if(fruitFlow)try{
-     postCommitFruitFlows.set(fruitFlow,{sessionToken:fruitFlowSessionToken,deliveredSequence:++deliveredFruitFlowSequence});
-     options.observeCommittedFruitFlow?.(fruitFlow);
-    }catch{/* committed world is independent */}
     }catch(error){world=current;serial=previousSerial;for(const key of Object.keys(decisions))delete decisions[key];Object.assign(decisions,previousDecisions);throw error;}
    }
   }catch(error){fault=error instanceof Error?error.message:String(error);world.clock.paused=true;world.clock.reason=fault;world.revision++;}
  };
- return {get world(){return world;},snapshot,advance};
+ // Rules and model worlds use the same clock scale. Only whole, ordinary
+ // rule minutes are stepped here; paused wall time never accumulates.
+ const advanceWall=(milliseconds:number)=>{
+  if(fault||world.clock.paused){wallRemainder=0;return;}
+  if(!Number.isFinite(milliseconds)||milliseconds<0)return;
+  const amount=Math.min(60,wallRemainder+gameMinutesFromWall(milliseconds,world.clock.realMinutesPerDay));
+  const whole=Math.floor(amount+1e-9);
+  wallRemainder=Math.max(0,amount-whole);
+  if(whole>0)advance(whole);
+ };
+ const applySpiritEffect=(commandId:string,effect:ValleySpiritEffect,requestDigest:string):ValleySpiritEffectResult=>{
+  // Only this session's ordinary authority may commit. A rejected proposal or
+  // an already settled request must not bump the world revision.
+  if(fault)
+   return {status:'rejected',commandId,message:'当前世界状态不支持新的谷灵干预。'};
+  const current=world,draft=structuredClone(current);
+  inheritReceiptHistory(current,draft);forkCompletedMovement(current,draft);
+  const result=applyValleySpiritEffect(draft,commandId,effect,requestDigest);
+  if(result.status!=='applied'&&result.status!=='scheduled')return result;
+  draft.revision=Math.max(draft.revision,current.revision+1);
+  // An exception during persistence does not prove the world has rejected the
+  // command. Leave it to the dialogue adapter's receipt/unknown recovery path;
+  // the player must retain the same request id instead of sending it anew.
+  options.commit?.(draft,current.revision);
+  world=draft;
+  if(effect.type==='clock.pause'||effect.type==='clock.speed'||effect.type==='clock.advance')wallRemainder=0;
+  try{observeCommittedWeather();}catch{sessionWeather=undefined;}
+  return result;
+ };
+ return {get world(){return world;},snapshot,advance,advanceWall,applyValleySpiritEffect:applySpiritEffect};
 }
-type LifeReadView=ValleySpiritPublishedLifeView|OrdinaryNativeMealLifeView|OrdinaryNativeHearingLifeView|OrdinaryNativeShelterLifeView;
-type LifeReadViewer={latest(id:string):LifeReadView|null};
-function anonymousOrdinaryLifeLoopback(req:IncomingMessage){
- const port=req.socket.localPort,host='127.0.0.1:'+port;
- return req.socket.remoteAddress==='127.0.0.1'&&typeof port==='number'&&req.headers.host===host&&req.headersDistinct.host?.length===1&&
-  req.headers['sec-fetch-site']!=='cross-site'&&
-  !Object.keys(req.headers).some(key=>key==='forwarded'||key.startsWith('x-forwarded-'))&&req.headers['proxy-authorization']===undefined&&
-  req.headers.authorization===undefined&&req.headers.cookie===undefined&&
-  (req.headers.origin===undefined||req.headers.origin==='http://'+host);
-}
-function currentLifeView(viewer:LifeReadViewer|undefined,world:World|undefined,req:IncomingMessage):LifeReadView|null{
- try{
-  if(!viewer||!world||world.mode!=='validation'||Object.hasOwn(world,'simulationOnly'))return null;
-  const view=viewer.latest(world.id);
-  return view&&((view.generatedBy!==ORDINARY_NATIVE_MEAL_VIEW&&view.generatedBy!==ORDINARY_NATIVE_HEARING_VIEW&&view.generatedBy!==ORDINARY_NATIVE_SHELTER_VIEW)||anonymousOrdinaryLifeLoopback(req))&&
-   BigInt(view.range.throughUs)<=BigInt(minuteToClimateUs(world.minute))?view:null;
- }catch{return null;}
-}
-export function createMvpServer(session:Pick<ReturnType<typeof createMvpSession>,'snapshot'>&Partial<Pick<ReturnType<typeof createMvpSession>,'world'>>,options:{webRoot?:string;webExport?:GodotWebExport;valleySpiritSource?:(sourceRef:string)=>unknown;valleySpiritArchive?:ValleySpiritJournal['archive'];valleySpiritReaders?:ValleySpiritPublicReaders;valleySpiritLifeViewer?:LifeReadViewer;privateSpeechWeatherOnly?:true}={}):Server {
+export function createMvpServer(session:Pick<ReturnType<typeof createMvpSession>,'snapshot'>&Partial<Pick<ReturnType<typeof createMvpSession>,'world'|'applyValleySpiritEffect'>>,options:{webRoot?:string;webExport?:GodotWebExport;valleySpiritSource?:(sourceRef:string)=>unknown;valleySpiritArchive?:ValleySpiritJournal['archive'];valleySpiritReaders?:ValleySpiritPublicReaders;valleySpiritDialogue?:ValleySpiritDialogueAccess}={}):Server {
+ if(Object.keys(options).some(k=>!['webRoot','webExport','valleySpiritSource','valleySpiritArchive','valleySpiritReaders','valleySpiritDialogue'].includes(k)))throw Error('mvp_server_unsupported_private_options');
  if(options.webExport!==undefined&&(!ownsGodotWebExport(options.webExport)||options.webRoot!==undefined))throw Error('godot_web_export_unverified');
  const web=options.webExport??(options.webRoot===undefined?undefined:assertGodotWebExport(options.webRoot));
+ const dialogue=options.valleySpiritDialogue?createValleySpiritDialogueHttp(()=>session.world,options.valleySpiritDialogue,{applyEffect:session.applyValleySpiritEffect}):undefined;
  return createServer((req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
-  if(options.privateSpeechWeatherOnly){
-   const path='/ai-town/api/valley-spirit/archive',bind=res.socket?.localPort;
-   if(req.method!=='GET'||!bind||req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!=='127.0.0.1:'+bind||
-      !(req.url===path||req.url?.startsWith(path+'?'))||req.headers.authorization!==undefined||req.headers.cookie!==undefined){
-    res.writeHead(404,{'Content-Type':'application/json; charset=utf-8'});res.end('{"status":"unavailable"}');return;
-   }
-  }
   if(web&&serveGodotWeb(req,res,web))return;
-  if(req.method!=='GET'){res.writeHead(405,{'Allow':'GET'});res.end('Read-only MVP');return;}
-  const lifeAlmanacPath='/ai-town/api/valley-spirit/almanac/life/latest';
-  if(req.url===lifeAlmanacPath||req.url?.startsWith(lifeAlmanacPath+'?')){
-   let data:LifeReadView|null=null;
-   try{
-    const params=new URL(req.url,'http://localhost').searchParams,worldId=params.get('worldId');
-    if(options.valleySpiritLifeViewer&&[...params.keys()].length===1&&worldId&&session.world?.id===worldId)
-     data=currentLifeView(options.valleySpiritLifeViewer,session.world,req);
-   }catch{/* fail closed */}
-   res.writeHead(data?200:404,{'Content-Type':'application/json; charset=utf-8'});
-   res.end(JSON.stringify(data??{status:'unavailable'}));return;
+  if(dialogue?.handle(req,res))return;
+  if(req.method!=='GET'){res.writeHead(405,{'Allow':'GET'});res.end('Only the authorized valley-spirit dialogue accepts POST');return;}
+  const latest='/ai-town/api/valley-spirit/almanac/latest',almanac='/ai-town/api/valley-spirit/almanac',archive='/ai-town/api/valley-spirit/archive';
+  const json=(code:number,body:unknown)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
+  try{
+  if(req.url===latest||req.url?.startsWith(latest+'?')){
+   const data=req.url===latest?options.valleySpiritReaders?.latestAlmanac()??{status:'unavailable' as const}:{status:'invalid' as const};
+   json(data.status==='unavailable'?404:data.status==='invalid'?400:200,data);return;
   }
-  const latestAlmanacPath='/ai-town/api/valley-spirit/almanac/latest';
-  if(req.url===latestAlmanacPath||req.url?.startsWith(latestAlmanacPath+'?')){
-   let data:ReturnType<ValleySpiritPublicReaders['latestAlmanac']>|{status:'invalid'}={status:'unavailable'};
-   try{data=req.url===latestAlmanacPath?options.valleySpiritReaders?.latestAlmanac()??data:{status:'invalid'};}catch{/* fail closed */}
-   res.writeHead(data.status==='unavailable'?404:data.status==='invalid'?400:200,{'Content-Type':'application/json; charset=utf-8'});
-   res.end(JSON.stringify(data));return;
+  if(req.url===almanac||req.url?.startsWith(almanac+'?')){
+   const id=parseValleySpiritAlmanacId(new URL(req.url,'http://localhost').searchParams),entry=id?options.valleySpiritReaders?.almanac(id):null;
+   json(entry?200:id?404:400,entry?{status:'ready',entry}:{status:id?'unavailable':'invalid'});return;
   }
-  const almanacPath='/ai-town/api/valley-spirit/almanac',topicsPath='/ai-town/api/valley-spirit/topics';
-  if(req.url===almanacPath||req.url===topicsPath||req.url?.startsWith(almanacPath+'?')||req.url?.startsWith(topicsPath+'?')){
-   const unavailable={status:'unavailable'} as const,invalid={status:'invalid'} as const;
-   const target=new URL(req.url,'http://localhost');let result:unknown=unavailable,code=404;
-   try{
-    if(options.valleySpiritReaders){
-     if(target.pathname===almanacPath){
-      const id=parseValleySpiritAlmanacId(target.searchParams),entry=id?options.valleySpiritReaders.almanac(id):null;
-      result=entry?{status:'ready',entry}:id?unavailable:invalid;code=entry?200:id?404:400;
-     }else{
-      const range=parseValleySpiritTopicWindow(target.searchParams),page=range?options.valleySpiritReaders.topics(range):invalid;
-      result=page;code=page.status==='ready'?200:page.status==='invalid'?400:404;
-     }
-    }
-   }catch{result=unavailable;code=404;}
-   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(result));return;
-  }
-  const archivePath='/ai-town/api/valley-spirit/archive';
-  if(req.url===archivePath||req.url?.startsWith(archivePath+'?')){
-   const unavailable={status:'unavailable'} as const;
+  if(req.url===archive||req.url?.startsWith(archive+'?')){
    const query=parseWeatherArchiveQuery(new URL(req.url,'http://localhost').searchParams);
-   const page=!options.valleySpiritArchive?unavailable:query?options.valleySpiritArchive(query):{status:'invalid'};
-   res.writeHead(page.status==='ready'?200:page.status==='invalid'?400:404,{'Content-Type':'application/json; charset=utf-8'});
-   res.end(JSON.stringify(page));return;
+   const page=!options.valleySpiritArchive?{status:'unavailable' as const}:query?options.valleySpiritArchive(query):{status:'invalid' as const};
+   json(page.status==='ready'?200:page.status==='invalid'?400:404,page);return;
   }
   if(req.url?.startsWith('/ai-town/api/valley-spirit/source?')){
    const params=new URL(req.url,'http://localhost').searchParams,ref=params.get('ref');
    const source=ref&&ref.length<=300&&[...params.keys()].length===1?options.valleySpiritSource?.(ref):null;
-   res.writeHead(source?200:404,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(source??{status:'unavailable'}));return;
+   json(source?200:404,source??{status:'unavailable'});return;
   }
   if(req.url!=='/ai-town/api/world'){res.writeHead(404);res.end('Not found');return;}
-  const snapshot=session.snapshot(),world=session.world;
-  // An opt-in fixture can advertise the exact current section without exposing
-  // text or sources. Ordinary server starts omit this marker entirely.
-  const life=world&&world.id===snapshot.world.id&&world.revision===snapshot.world.revision&&world.minute===snapshot.world.minute
-   ?currentLifeView(options.valleySpiritLifeViewer,world,req):null;
-  const body=life?{...snapshot,valleySpiritLifeYearbook:{schemaVersion:1,status:'ready',generatedBy:life.generatedBy,worldId:life.worldId,
-   worldRevision:snapshot.world.revision,atMinute:snapshot.world.minute,sectionId:life.sectionId}}:snapshot;
-  res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));
+  const body=session.snapshot(),capability=dialogue?.capability(req);
+  json(200,capability?{...body,valleySpiritDialogue:capability}:body);
+  }catch{if(!res.headersSent)json(503,{status:'unavailable'});else res.destroy();}
  });
 }

@@ -2,7 +2,7 @@ import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {startPersistentMvp} from './godot-mvp-persistent.js';
 if(process.argv.length>2)throw Error('Use explicit process environment; this entrypoint does not load .env files');
-const options={webRoot:fileURLToPath(new URL('../../output/godot-web/',import.meta.url)),database:resolve(process.env.VALLEY_MVP_DB??'runtime/godot-mvp/world.sqlite'),port:Number(process.env.VALLEY_MVP_PORT??3415),dayMinutes:Number(process.env.VALLEY_DAY_MINUTES??20),env:process.env};
+const options={webRoot:fileURLToPath(new URL('../../output/godot-web/',import.meta.url)),database:resolve(process.env.VALLEY_MVP_DB??'runtime/godot-mvp/world.sqlite'),port:Number(process.env.VALLEY_MVP_PORT??3415),dayMinutes:Number(process.env.VALLEY_DAY_MINUTES??20),env:process.env,valleySpiritAccessToken:process.env.VALLEY_SPIRIT_ACCESS_TOKEN};
 const running=await startPersistentMvp(options);
 console.log('Persistent Godot browser service started on loopback.');
 let stopping=false;

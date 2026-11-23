@@ -1,6 +1,7 @@
 import type {MvpClimateState,MvpRainEpisode,MvpRainProvenance} from '../shared/mvp-climate.js';
 import type {World} from '../shared/types.js';
 import {climateFirstPureRainV1,climatePrecipitationBoundsV1,minuteToClimateUs,parseClimateUs} from './mvp-climate.js';
+import {spiritWeatherWindows} from './valley-spirit-weather.js';
 
 const DAY=1_440_000_000n,RETENTION=28n*DAY;
 const MAX_RECENT=29; // At most one episode per v1 climate day.
@@ -24,8 +25,13 @@ function episodeFor(worldId:string,seed:number,day:number,adopted:bigint,after:b
 }
 const sameEpisode=(a:MvpRainEpisode,b:MvpRainEpisode)=>a.rainEventId===b.rainEventId&&
  a.startedUs===b.startedUs&&a.firstRainUs===b.firstRainUs&&a.endedUs===b.endedUs;
+type ExcludedWindow={startUs:bigint;endUs:bigint};
+const overridden=(episode:MvpRainEpisode,windows:readonly ExcludedWindow[])=>{
+ const start=parseClimateUs(episode.startedUs),end=parseClimateUs(episode.endedUs);
+ return windows.some(w=>w.startUs<end&&w.endUs>start);
+};
 
-export function validateMvpRainProvenance(worldId:string,climate:MvpClimateState):void {
+export function validateMvpRainProvenance(worldId:string,climate:MvpClimateState,weatherInterventions:readonly ExcludedWindow[]=[]):void {
  if(!Object.hasOwn(climate,'rainProvenance'))return;
  const p=climate.rainProvenance;
  if(!p||!keySet(p,['version','adoptedUs','recent'])||p.version!==1||!Array.isArray(p.recent)||p.recent.length>MAX_RECENT)
@@ -37,7 +43,7 @@ export function validateMvpRainProvenance(worldId:string,climate:MvpClimateState
   if(!keySet(stored,['rainEventId','startedUs','firstRainUs','endedUs']))throw Error('mvp_rain_invalid_episode');
   const day=Number(parseClimateUs(stored.startedUs)/DAY);
   const expected=episodeFor(worldId,climate.seed,day,adopted,previous,through);
-  if(!expected||!sameEpisode(stored,expected))throw Error('mvp_rain_invalid_episode');
+  if(!expected||!sameEpisode(stored,expected)||overridden(expected,weatherInterventions))throw Error('mvp_rain_invalid_episode');
   previous=parseClimateUs(expected.endedUs);
  }
 }
@@ -49,8 +55,11 @@ export function adoptMvpRainProvenance(world:World):boolean {
  const climate=world.mvpClimate;
  if(!climate||world.mode!=='validation'||!world.id.startsWith('godot-mvp-')||climate.lastUs!==minuteToClimateUs(world.minute))
   throw Error('mvp_rain_requires_live_climate');
- validateMvpRainProvenance(world.id,climate);
+ validateMvpRainProvenance(world.id,climate,spiritWeatherWindows(world));
  if(climate.rainProvenance)return false;
+ // Existing ordinary saves keep their natural ledger. Newly intervened
+ // worlds do not acquire the obsolete approval provenance dependency.
+ if(world.events.some(e=>e.valleySpiritEffect))return false;
  climate.rainProvenance={version:1,adoptedUs:climate.lastUs,recent:[]};return true;
 }
 
@@ -58,14 +67,17 @@ export function adoptMvpRainProvenance(world:World):boolean {
  * appended on the draft and becomes authoritative with the whole world commit.
  * Older facts age out of this sliding eligibility view; no ID is recreated. */
 export function advanceMvpRainProvenance(worldId:string,seed:number,p:MvpRainProvenance,
- previousUs:string,throughUs:string):MvpRainProvenance {
+ previousUs:string,throughUs:string,weatherInterventions:readonly ExcludedWindow[]=[]):MvpRainProvenance {
  const previous=parseClimateUs(previousUs),through=parseClimateUs(throughUs),adopted=parseClimateUs(p.adoptedUs);
  if(through<previous||previous<adopted)throw Error('mvp_rain_clock_reversal');
  const floor=through-RETENTION,after=previous>floor?previous:floor;
  const recent=p.recent.filter(e=>parseClimateUs(e.endedUs)>floor);
  for(let day=(after>0n?after:0n)/DAY;day<=through/DAY;day++){
   const fact=episodeFor(worldId,seed,Number(day),adopted,after,through);
-  if(fact)recent.push(fact);
+  // An episode touching a god-directed preset is no longer a completely
+  // observed natural episode. Preserve unchanged old facts, never mint
+  // historical natural eligibility for overwritten precipitation.
+  if(fact&&!overridden(fact,weatherInterventions))recent.push(fact);
  }
  if(recent.length>MAX_RECENT)throw Error('mvp_rain_episode_overflow');
  return {version:1,adoptedUs:p.adoptedUs,recent};
@@ -76,6 +88,7 @@ export function advanceMvpRainProvenance(worldId:string,seed:number,p:MvpRainPro
  * A future executor must call this on its latest committed-world state. */
 export function resolveMvpRainEpisode(world:World,rainEventId:string):MvpRainEpisode|null {
  if(Object.hasOwn(world,'simulationOnly')||world.mode!=='validation'||!world.id.startsWith('godot-mvp-'))return null;
+ if(world.events.some(e=>e.valleySpiritEffect))return null;
  const climate=world.mvpClimate;
  if(!climate||climate.lastUs!==minuteToClimateUs(world.minute))return null;
  validateMvpRainProvenance(world.id,climate);
@@ -94,7 +107,7 @@ export function assertMvpRainProvenanceAdvance(previous:World|null,next:World):v
  }
  if(!q||!now||!prior||now.seed!==prior.seed||q.adoptedUs!==p.adoptedUs)
   throw Error('mvp_rain_dependency_downgrade');
- const expected=advanceMvpRainProvenance(next.id,now.seed,p,prior.lastUs,now.lastUs);
+ const expected=advanceMvpRainProvenance(next.id,now.seed,p,prior.lastUs,now.lastUs,spiritWeatherWindows(next));
  if(q.recent.length!==expected.recent.length||q.recent.some((e,i)=>!sameEpisode(e,expected.recent[i])))
   throw Error('mvp_rain_transition_mismatch');
 }

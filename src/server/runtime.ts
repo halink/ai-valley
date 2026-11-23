@@ -28,7 +28,7 @@ import {settlementFoodCoverage} from '../world/food-coverage.js';
 import {initializeRooms} from '../world/rooms.js';
 import {initializeIndustry} from '../world/industry.js';
 import {initializeEducation,educationDeadline} from '../world/education.js';
-import type {World,Snapshot,Plan,Resident,ModelAdmissionCancellation} from '../shared/types.js';
+import type {World,Snapshot,Plan,Resident,ModelAdmissionCancellation,ModelMetrics} from '../shared/types.js';
 import {stepWorld,stepWorldWithFoodEvidence,submitPlan,planStartError} from '../world/engine.js';
 import type {DirectEatingObservation} from '../world/food-consumption-evidence.js';
 import {createWorld} from '../world/seed.js';
@@ -46,7 +46,7 @@ import {initializeConstruction,constructionDeadline} from '../world/construction
 import {initializeForeignTrade,foreignCandidates,isForeignActor,foreignDecisionContext,applyForeignDecision,foreignDeadline} from '../world/foreign-trade.js';
 import {WorldStore, workingEvents} from './store.js';
 import {callModel,decisionContext,decisionChoices,prepareModelDecision,DecisionError,type ModelResult} from './decisions.js';
-import {GLM_MODEL,QWEN_MODEL,DEEPSEEK_MODEL,modelLimits,type ModelConnection,type ModelName} from './model-completion.js';
+import {GLM_MODEL,QWEN_MODEL,DEEPSEEK_MODEL,modelLimits,completeModel,checkedInputBytes,isModelName,type ModelConnection,type ModelName,type ModelMessage,type ModelReply} from './model-completion.js';
 import {ModelBudget} from './model-budget.js';
 import {DecisionWaitEvidence,type DecisionWaitEvidenceOptions} from './decision-wait-evidence.js';
 import {RuntimeFoodEvidence,type RuntimeFoodEvidenceOptions} from './runtime-food-evidence.js';
@@ -54,8 +54,11 @@ import type {AcceptanceEvidenceWriter} from './acceptance-evidence-writer.js';
 import {AcceptanceStopControl,type AcceptanceStopOptions,type AcceptanceStopReason,type AcceptanceStopStatus} from './acceptance-stop-control.js';
 import {inheritReceiptHistory} from '../world/receipts.js';
 import {FAST_DAY_MINUTES,knownAgeYears,gameMinutesFromWall} from '../world/time.js';
+import {applyValleySpiritEffect as applySpiritEffect,type ValleySpiritEffect,type ValleySpiritEffectResult} from '../world/valley-spirit-intervention.js';
+import {capValleySpiritAdvance,finishValleySpiritAdvance,runValleySpiritGuardian,SPIRIT_MANUAL_PAUSE_REASON} from '../world/valley-spirit-guardian.js';
 
 type Model = (key:string,context:ReturnType<typeof decisionContext>,feedback?:string,model?:ModelName,prepared?:ReturnType<typeof prepareModelDecision>,execution?:{signal:AbortSignal})=>Promise<ModelResult & {acceptanceCostUsd?:number}>;
+export type ValleySpiritCompletion=(key:string,model:ModelName,messages:ModelMessage[],temperature:number,signal:AbortSignal)=>Promise<ModelReply>;
 /** Trusted synchronous sink. Result identity correlates one response, not an
  * aggregate success counter. Fired after durable decision commit, before other
  * subscribers; it does not assert that the selected action has completed. */
@@ -66,6 +69,21 @@ export type DecisionCommittedEvent=Readonly<{result:ModelResult;actorId:string;a
 export type DecisionAdmissionCancelledEvent=Readonly<ModelAdmissionCancellation&{model:ModelName}>;
 export type AcceptanceLifecycleObserver={stopping?:(status:AcceptanceStopStatus)=>unknown;stopped?:(status:AcceptanceStopStatus)=>unknown};
 type Provider = ModelConnection & {slots:number;maxSlots:number;blockedUntil:number;admitAfter:number;limitCount:number;successesSinceLimit:number;transientFailures:number;rateLimitedAt:number;budget?:ModelBudget};
+type SpiritFlight={provider:Provider;controller:AbortController;generation:number};
+const spiritUsage=(metrics:ModelMetrics)=>metrics.valleySpiritUsage??={requests:0,successes:0,failures:0,inputTokens:0,outputTokens:0};
+function failInterruptedSpirit(metrics:ModelMetrics){
+ // A legacy pending intent proves this one request, not how many older
+ // completed requests belonged to ValleySpirit. Do not invent that history.
+ if(metrics.valleySpiritUsage===undefined)spiritUsage(metrics).requests++;
+ spiritUsage(metrics).failures++;
+ metrics.failures++;metrics.unmeteredFailures=(metrics.unmeteredFailures??0)+1;
+ delete metrics.valleySpiritInFlight;
+}
+function measuredUsage(metrics:ModelMetrics,input:unknown,output:unknown){
+ const known=(total:number,value:unknown):value is number=>Number.isSafeInteger(total)&&total>=0&&typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&Number.isSafeInteger(total+value);
+ const inputKnown=known(metrics.inputTokens,input),outputKnown=known(metrics.outputTokens,output);
+ return {inputTokens:inputKnown?input:0,outputTokens:outputKnown?output:0,complete:inputKnown&&outputKnown};
+}
 const TICK_MS=1000;
 export const capabilities={
  active:['只读像素山谷与昼夜','逐人模型计划与实际寻路','采集、耕作、进食与休息','有限材料加工','现场会话、关系与双向物物交换','持久存档、事件记录与故障停表'],
@@ -96,6 +114,8 @@ export class ValleyRuntime {
  world:World;
  private trimAt=512;
  private inFlight=new Map<string,Provider>();
+ private spiritFlight?:SpiritFlight;
+ private readonly spiritCompletion?:ValleySpiritCompletion;
  private pendingChoices=new Map<string,Plan['actions']>();
  private retryAt=new Map<string,number>();
  private readonly modelSlots:number;
@@ -129,10 +149,14 @@ export class ValleyRuntime {
  private readonly observeResidentQuotaWaiting?:(waiting:boolean)=>boolean;
  private acceptanceDraining=false;
  private tickTimer?:ReturnType<typeof setInterval>;
- constructor(private store:WorldStore,credentials:string|null|readonly ModelConnection[],private model:Model=callModel,options:{selfHostedSafety?:boolean;dailySnapshots?:DailySnapshotConfig;dayMinutes?:number;mode?:World['mode'];modelSlots?:number;decisionWaitEvidence?:DecisionWaitEvidenceOptions;directEatingEvidence?:RuntimeFoodEvidenceOptions;acceptanceStop?:AcceptanceStopOptions;acceptanceEvidence?:{writer:AcceptanceEvidenceWriter;sourceFingerprintAfter:()=>string};decisionCommitted?:(event:DecisionCommittedEvent)=>unknown;decisionAdmissionCancelled?:(event:DecisionAdmissionCancelledEvent)=>unknown;acceptanceLifecycle?:AcceptanceLifecycleObserver;acceptanceAdmission?:()=>unknown;observeResidentQuotaWaiting?:(waiting:boolean)=>boolean}={}){
+ constructor(private store:WorldStore,credentials:string|null|readonly ModelConnection[],private model:Model=callModel,options:{selfHostedSafety?:boolean;dailySnapshots?:DailySnapshotConfig;dayMinutes?:number;mode?:World['mode'];modelSlots?:number;decisionWaitEvidence?:DecisionWaitEvidenceOptions;directEatingEvidence?:RuntimeFoodEvidenceOptions;acceptanceStop?:AcceptanceStopOptions;acceptanceEvidence?:{writer:AcceptanceEvidenceWriter;sourceFingerprintAfter:()=>string};decisionCommitted?:(event:DecisionCommittedEvent)=>unknown;decisionAdmissionCancelled?:(event:DecisionAdmissionCancelledEvent)=>unknown;acceptanceLifecycle?:AcceptanceLifecycleObserver;acceptanceAdmission?:()=>unknown;observeResidentQuotaWaiting?:(waiting:boolean)=>boolean;valleySpiritModel?:true;valleySpiritCompletion?:ValleySpiritCompletion}={}){
   if(options.dailySnapshots&&!options.acceptanceStop)throw new Error('daily_snapshots_require_acceptance_control');
   this.dailySnapshots=options.dailySnapshots?checkedDailySnapshotConfig(options.dailySnapshots):undefined;
   this.selfHostedSafety=options.selfHostedSafety===true;
+  if(options.valleySpiritModel===true){
+   if(!this.selfHostedSafety||options.mode!=='validation'||options.acceptanceStop)throw Error('valley_spirit_model_requires_ordinary_persistent_mvp');
+   this.spiritCompletion=options.valleySpiritCompletion??completeModel;
+  }else if(options.valleySpiritCompletion!==undefined)throw Error('valley_spirit_model_not_enabled');
   if(options.decisionCommitted&&!options.acceptanceStop)throw new Error('decision_commit_observer_requires_control');
   if(options.acceptanceLifecycle&&!options.acceptanceStop)throw new Error('acceptance_lifecycle_requires_control');
   if(options.acceptanceAdmission&&!options.acceptanceStop)throw new Error('acceptance_admission_requires_control');
@@ -172,7 +196,14 @@ export class ValleyRuntime {
   const originalEvents=this.world.events.length,originalReceipts=this.world.processed.length;
   const connections:readonly ModelConnection[]=typeof credentials==='string'?[{model:GLM_MODEL,key:credentials}]:credentials??[];
   const configured=connections.filter(c=>c.key);
-  this.world.clock.realMinutesPerDay=options.dayMinutes??this.world.clock.realMinutesPerDay;
+  // Keep an explicit player's persisted speed over the ordinary boot default.
+  // Faster-than-supported model clocks must not increase provider pressure.
+  let playerDayMinutes:number|undefined;
+  if(this.persistentMvp)for(let i=this.world.events.length-1;i>=0;i--){
+   const effect=this.world.events[i].valleySpiritEffect?.effect;
+   if(effect?.type==='clock.speed'){if(effect.realMinutesPerDay>=20)playerDayMinutes=effect.realMinutesPerDay;break;}
+  }
+  this.world.clock.realMinutesPerDay=playerDayMinutes??options.dayMinutes??this.world.clock.realMinutesPerDay;
   const legacySlots=this.world.mode==='formal'?4:2;
   this.modelSlots=options.modelSlots??Math.max(legacySlots,...configured.map(c=>c.model===GLM_MODEL?legacySlots:modelLimits[c.model].maxSlots));
   if(!Number.isInteger(this.modelSlots)||this.modelSlots<1||this.modelSlots>modelLimits[QWEN_MODEL].maxSlots)throw new Error('Invalid resident model concurrency');
@@ -204,12 +235,19 @@ export class ValleyRuntime {
   this.world.metrics.model=this.providers[0]?.model??this.world.metrics.routing?.primary??GLM_MODEL;
   const interrupted=this.world.metrics.inFlight.length;
   if(interrupted){this.world.metrics.failures+=interrupted;this.world.metrics.unmeteredFailures=(this.world.metrics.unmeteredFailures??0)+interrupted;this.world.metrics.lastError='服务重启前的未完成请求，用量未知';}
+  const spiritIntent=this.world.metrics.valleySpiritInFlight;
+  if(spiritIntent!==undefined){
+   if(!this.persistentMvp||!spiritIntent||Object.keys(spiritIntent).sort().join(',')!=='model,requestNumber'||!Number.isSafeInteger(spiritIntent.requestNumber)||spiritIntent.requestNumber<1||spiritIntent.requestNumber>this.world.metrics.requests||
+    typeof spiritIntent.model!=='string'||!isModelName(spiritIntent.model))throw Error('valley_spirit_model_intent_invalid');
+   failInterruptedSpirit(this.world.metrics);
+  }
   this.world.metrics.inFlight=[];
   for(const provider of this.providers)this.saveUsage(this.world,provider);
   // Historical account-level errors do not identify which resident is currently waiting for a retry.
   this.world.lastWallAt=Date.now();
-  this.world.clock.paused=!this.world.metrics.configured||!this.persistentMvp;
-  this.world.clock.reason=!this.world.metrics.configured?'尚未连接居民模型，世界时间已停表':this.world.clock.paused?'正在等待居民获得自主决策机会':null;
+  const manualPause=this.persistentMvp&&this.world.valleySpiritClockPaused===true;
+  this.world.clock.paused=!this.world.metrics.configured||!this.persistentMvp||manualPause;
+  this.world.clock.reason=!this.world.metrics.configured?'尚未连接居民模型，世界时间已停表':!this.persistentMvp?'正在等待居民获得自主决策机会':manualPause?SPIRIT_MANUAL_PAUSE_REASON:null;
   this.world.revision++;
   this.store.commit(this.world,previousRevision,{events:this.world.events.slice(originalEvents),processed:this.world.processed.slice(originalReceipts)});
   if(this.world.mode==='formal'){
@@ -233,7 +271,7 @@ export class ValleyRuntime {
 
  }
  subscribe(listener:()=>void){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
- private commit(mutate:(draft:World)=>void,afterCommit?:()=>void){
+ private commit(mutate:(draft:World)=>void|false,afterCommit?:()=>void){
   const current=this.world;
   const {map,events,processed,...dynamic}=current;
   const formal=current.mode==='formal';
@@ -242,7 +280,7 @@ export class ValleyRuntime {
    processed:processed.slice()};
   inheritReceiptHistory(current,draft);
   forkCompletedMovement(current,draft);
-  mutate(draft);
+  if(mutate(draft)===false)return;
   draft.revision=Math.max(draft.revision,current.revision+1);
   try{this.store.commit(draft,current.revision,formal?{
    events:draft.events.slice(events.length),processed:draft.processed,
@@ -290,15 +328,19 @@ export class ValleyRuntime {
   if(this.acceptance&&this.acceptance.status().phase!=='stopped'){this.acceptance.stop('manual_stop');return;}
   this.stopped=true;this.generation++;if(this.tickTimer)clearInterval(this.tickTimer);
   const interrupted=this.unresolvedRequestIds().length;
+  const interruptedSpirit=this.world.metrics.valleySpiritInFlight!==undefined;
   if(this.selfHostedSafety&&interrupted)this.selfHostedInterrupted=true;
   const tokens=[...this.requestTokens.values()];this.requestTokens.clear();this.inFlight.clear();this.pendingChoices.clear();
+  const spirit=this.spiritFlight;this.spiritFlight=undefined;spirit?.controller.abort();
   for(const token of tokens)token.controller.abort();
   // Revocation and cancellation precede any fallible storage/observer callback.
   // A quiet stop must also persist the stopped clock for snapshots and restart.
   // Already-paused ordinary worlds retain their existing diagnostic reason.
-  if(interrupted||this.acceptance||!this.world.clock.paused)this.commit(w=>{w.clock.paused=true;w.clock.reason=this.acceptance?'隔离验收已停止，世界时间已停表':interrupted?'服务正在重新连接，世界时间已停表':'服务已停止，世界时间已停表';
+  if(interrupted||interruptedSpirit||this.acceptance||!this.world.clock.paused)this.commit(w=>{w.clock.paused=true;w.clock.reason=this.acceptance?'隔离验收已停止，世界时间已停表':interrupted?'服务正在重新连接，世界时间已停表':'服务已停止，世界时间已停表';
    if(interrupted){w.metrics.failures+=interrupted;w.metrics.unmeteredFailures=(w.metrics.unmeteredFailures??0)+interrupted;
-    w.metrics.lastError='服务重启前的未完成请求，用量未知';}w.metrics.inFlight=[];});
+    w.metrics.lastError='服务重启前的未完成请求，用量未知';}
+   if(interruptedSpirit)failInterruptedSpirit(w.metrics);
+   w.metrics.inFlight=[];});
   // Failed persistence must leave evidence open/unknown, never synthesize a clean close.
   this.decisionEvidence?.stop(this.world.minute);this.foodEvidence?.stop(this.world.id,this.world.minute);
   if(this.acceptance&&(this.decisionEvidence?.status().phase==='failed'||this.foodEvidence?.status().phase==='failed'))throw new Error('acceptance_evidence_close_failed');
@@ -361,11 +403,113 @@ export class ValleyRuntime {
  }
  private ready(actor:Resident){return actor.status==='alive'&&(actor.canDecide||hasCareWithdrawal(this.world,actor)||expressiveTransportControl(this.world,actor))&&actor.canExpress&&actor.residency!=='outside'&&(!actor.plan&&!actor.activity||careWithdrawalOnly(this.world,actor)||expressiveTransportControl(this.world,actor))&&actor.decisionDue<=this.world.minute;}
  private get persistentMvp(){return this.selfHostedSafety&&this.world.mode==='validation';}
+ private get manuallyPaused(){return this.persistentMvp&&this.world.valleySpiritClockPaused===true&&this.world.clock.paused&&this.world.clock.reason===SPIRIT_MANUAL_PAUSE_REASON;}
  private get fastClock(){return this.world.mode==='formal'&&this.world.clock.realMinutesPerDay<=FAST_DAY_MINUTES;}
  /** A terminal world transaction can notify subscribers before its async slot
   * leaves inFlight. Reentrant ticks, starts and stops must not revive that
   * already-accounted request. This does not acknowledge any provider journal. */
  private unresolvedRequestIds(){return [...this.inFlight.keys()].filter(id=>!this.requestTokens.get(id)?.terminalCommitted);}
+ private occupiedSlots(){return this.inFlight.size+(this.spiritFlight?1:0);}
+ private occupiedProviderSlots(provider:Provider){return [...this.inFlight.values()].filter(p=>p===provider).length+(this.spiritFlight?.provider===provider?1:0);}
+ private currentSpiritRequestNumber(){return this.world.metrics.valleySpiritInFlight?.requestNumber;}
+ /** Ordinary player effects share the authoritative world transaction. A
+  * rejected request or a persisted duplicate must not bump the revision. */
+ applyValleySpiritEffect(commandId:string,effect:ValleySpiritEffect,requestDigest:string):ValleySpiritEffectResult{
+  if(!this.persistentMvp||this.acceptance||this.stopped)return {status:'rejected',commandId,message:'当前普通世界不可执行谷灵神力。'};
+  if(effect.type==='clock.speed'&&effect.realMinutesPerDay<20)return {status:'rejected',commandId,message:'模型世界每游戏日至少需要20现实分钟，以保留居民决策与账户安全余量。'};
+  let result:ValleySpiritEffectResult={status:'rejected',commandId,message:'当前普通世界不可执行谷灵神力。'};
+  let applied=false;
+  this.commit(draft=>{
+   // The ordinary tick shares the static map for efficiency, but interventions
+   // must own their entire draft even if a future effect changes the map.
+   draft.map=structuredClone(draft.map);
+   result=applySpiritEffect(draft,commandId,effect,requestDigest);
+   if(result.status!=='applied'&&result.status!=='scheduled')return false;
+   applied=true;
+  });
+  if(applied&&effect.type.startsWith('clock.'))this.lastTick=Date.now();
+  return result;
+ }
+ /** Optional low-priority completion using the SAME provider, request slots,
+  * estimates, cooldown, and durable aggregate meters as resident decisions.
+  * It never creates a resident identifier, a plan, or a retry queue. */
+ async completeValleySpirit(messages:ModelMessage[]):Promise<ModelReply|null>{
+  const completion=this.spiritCompletion;
+  const manualPause=this.manuallyPaused;
+  if(!completion||!this.persistentMvp||!this.started||this.stopped||this.acceptance||this.selfHostedInterrupted||this.world.clock.paused&&!manualPause||
+   this.spiritFlight||this.world.metrics.valleySpiritInFlight!==undefined||
+   (manualPause?this.inFlight.size>0||this.world.metrics.inFlight.length>0:
+    this.world.residents.some(p=>this.ready(p))||outsideCandidate(this.world).length>0||foreignCandidates(this.world).length>0))return null;
+  const started=Date.now();
+  if(!Number.isSafeInteger(started)||started<this.selfHostedLastWall||this.occupiedSlots()>=this.modelSlots-(this.modelSlots>1?1:0))return null;
+  const provider=this.providers.find(p=>started>=Math.max(p.blockedUntil,p.admitAfter)&&this.occupiedProviderSlots(p)<p.slots-(p.slots>1?1:0));
+  if(!provider)return null;
+  const limits=modelLimits[provider.model],output=limits.answerTokens+limits.thinkingTokens;
+  let prepared:ModelMessage[],input:number;
+  try{
+   prepared=structuredClone(messages);
+   if(!Array.isArray(prepared)||!prepared.length||prepared.some(m=>!m||!['system','user'].includes(m.role)||typeof m.content!=='string'||Object.keys(m).length!==2))return null;
+   input=checkedInputBytes(provider.model,prepared)+512;
+  }catch{return null;}
+  // Leave a resident RPM and a conservative share of the provider's short
+  // token window unreserved. A narrow provider window must retain usable headroom.
+  const residentHeadroom=limits.tpm===null?0:Math.min(limits.inputBytes+512+output,Math.floor(limits.tpm/2));
+  const charge=provider.budget?.reserve(started,input,output,{requests:1,tokens:residentHeadroom});
+  if(provider.budget&&!charge)return null;
+  const flight:SpiritFlight={provider,controller:new AbortController(),generation:this.generation};
+  this.spiritFlight=flight;
+  const live=()=>!this.stopped&&this.generation===flight.generation&&this.spiritFlight===flight;
+  let requestNumber:number|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+   this.commit(w=>{
+    requestNumber=++w.metrics.requests;
+    spiritUsage(w.metrics).requests++;
+    w.metrics.valleySpiritInFlight={requestNumber,model:provider.model};
+    w.metrics.lastAttemptModel=provider.model;this.saveUsage(w,provider);
+   });
+   if(!live())return null;
+   const signal=flight.controller.signal;
+   // Single-slot accounts get a short turn only while no resident is waiting.
+   timer=setTimeout(()=>flight.controller.abort(),provider.slots===1||this.modelSlots===1?8000:18000);timer.unref();
+   let reply:ModelReply|undefined,error:unknown;
+   // Do not release the shared local slot merely because a controller was
+   // aborted. Await the transport's own cancellation/settlement. The supplied
+   // completion must honor AbortSignal, just like completeModel's fetch.
+   try{
+    if(!live()||signal.aborted)throw Error('valley_spirit_interrupted');
+    reply=await completion(provider.key,provider.model,prepared,0.25,signal);
+   }catch(problem){error=problem;}
+   if(!live()||this.currentSpiritRequestNumber()!==requestNumber)return null;
+   const usage=measuredUsage(this.world.metrics,reply?.usage?.prompt_tokens,reply?.usage?.completion_tokens);
+   const success=!signal.aborted&&!!reply&&reply.finish==='stop'&&typeof reply.content==='string'&&reply.content.trim().length>0;
+   if(charge)provider.budget!.finish(charge,Date.now(),usage);
+   if(error instanceof Error&&error.message==='model_http_429')this.recordRateLimit(provider,started);
+   this.commit(w=>{
+    delete w.metrics.valleySpiritInFlight;this.saveUsage(w,provider);
+    const purpose=spiritUsage(w.metrics);
+    purpose.inputTokens+=usage.inputTokens;purpose.outputTokens+=usage.outputTokens;
+    w.metrics.inputTokens+=usage.inputTokens;w.metrics.outputTokens+=usage.outputTokens;
+    if(success){w.metrics.successes++;purpose.successes++;}else{w.metrics.failures++;purpose.failures++;}
+    if(!usage.complete){
+     if(success)w.metrics.valleySpiritUnmetered=(w.metrics.valleySpiritUnmetered??0)+1;
+     else w.metrics.unmeteredFailures=(w.metrics.unmeteredFailures??0)+1;
+    }
+    // Do not overwrite resident-specific lastError, progress or retry markers.
+   });
+   return success?reply!:null;
+  }catch{
+   // A failed durable settlement leaves its intent on disk. No reply is
+   // delivered and future spirit dispatches refuse it until normal recovery.
+   return null;
+  }finally{
+   if(timer)clearTimeout(timer);
+   // A failed start/settlement cannot leave an immortal in-memory reservation.
+   // Keep the conservative estimate for the normal window; do not refund an
+   // intent whose durable outcome could not be independently confirmed.
+   if(charge&&charge.finishedAt===undefined)provider.budget!.finish(charge,Date.now());
+   if(this.spiritFlight===flight){this.spiritFlight=undefined;if(!this.stopped&&this.generation===flight.generation)this.schedule();}
+  }
+ }
  /** Clock never catches up downtime. The persistent MVP keeps ticking during model waits. */
  tick(now=Date.now()){
   if(this.stopped||this.acceptance&&!this.acceptanceReady())return;
@@ -373,14 +517,16 @@ export class ValleyRuntime {
  }
  private tickOnce(now:number){
   if(this.selfHostedSafety){const wall=Date.now();if(!Number.isSafeInteger(wall)||wall<this.selfHostedLastWall){this.selfHostedInterrupted=true;this.stop();return;}this.selfHostedLastWall=wall;}
-  if(agencyReady(this.world))this.commit(w=>{for(const plan of advanceAgency(w))submitPlan(w,plan);});
+  if(!this.world.valleySpiritClockPaused&&agencyReady(this.world))this.commit(w=>{for(const plan of advanceAgency(w))submitPlan(w,plan);});
   this.observeDecisionWaiters();
   const elapsed=Math.max(0,Math.min(2000,now-this.lastTick));this.lastTick=now;
   const requested=gameMinutesFromWall(elapsed,this.world.clock.realMinutesPerDay);
   const controlled=this.acceptance?this.acceptance.clampAdvance(this.world.minute,requested):requested;
   const boundary=this.dailySnapshots?nextDailyBoundary(this.world.minute,this.dailySnapshots):Infinity;
-  const advance=Math.min(controlled,boundary-this.world.minute);
-  const exactEndMinute=Number.isFinite(boundary)&&advance===boundary-this.world.minute?boundary:undefined;
+  const advance=capValleySpiritAdvance(this.world,Math.min(controlled,boundary-this.world.minute));
+  const spiritTarget=this.world.valleySpiritAdvance?.until;
+  const exactEndMinute=spiritTarget!==undefined&&advance===spiritTarget-this.world.minute?spiritTarget:
+   Number.isFinite(boundary)&&advance===boundary-this.world.minute?boundary:undefined;
   if(this.stopped)return;
   const ready=[...this.world.residents.filter(p=>this.ready(p)),...outsideCandidate(this.world).filter(p=>regionalDecisionWait(this.world,p))];
   for(const p of ready)if(!this.waitingSince.has(p.id))this.waitingSince.set(p.id,now);
@@ -414,8 +560,9 @@ export class ValleyRuntime {
   });
   const noInitialPlan=!this.persistentMvp&&ready.some(p=>p.lastDecisionAt<0)&&(!fast||!this.world.residents.some(p=>p.lastDecisionAt>=0));
   const failure=ready.some(p=>this.failures.has(p.id));
-  const paused=!this.providers.length||noReplies||protectionOutage||overdue||noInitialPlan;
-  const reason=!this.providers.length?'尚未连接居民模型，世界时间已停表':noReplies||protectionOutage?'模型持续未提供居民决定，世界时间已保护性停表':paused?(failure?'居民正在等待模型重试，世界时间已保护性停表':'正在等待居民获得自主决策机会'):null;
+  const safetyPaused=!this.providers.length||noReplies||protectionOutage||overdue||noInitialPlan;
+  const manualPause=this.persistentMvp&&this.world.valleySpiritClockPaused===true,paused=safetyPaused||manualPause;
+  const reason=!this.providers.length?'尚未连接居民模型，世界时间已停表':noReplies||protectionOutage?'模型持续未提供居民决定，世界时间已保护性停表':safetyPaused?(failure?'居民正在等待模型重试，世界时间已保护性停表':'正在等待居民获得自主决策机会'):manualPause?SPIRIT_MANUAL_PAUSE_REASON:null;
   if(paused&&this.world.clock.paused&&this.world.clock.reason===reason&&JSON.stringify(this.world.metrics.inFlight)===JSON.stringify(this.unresolvedRequestIds())){this.schedule();return;}
   let eating:DirectEatingObservation|null=null;
   this.commit(w=>{
@@ -426,8 +573,10 @@ export class ValleyRuntime {
     const choices=[...decisionChoices(decisionContext(world,resident)).map(c=>c.action),...(this.pendingChoices.get(resident.id)??[])];
     return [...new Map(choices.map(action=>[JSON.stringify(action),action])).values()];
    }};
+    if(this.persistentMvp&&advance>0)runValleySpiritGuardian(w);
     if(this.foodEvidence?.observing)eating=stepWorldWithFoodEvidence(w,advance,options);
     else stepWorld(w,advance,options);
+    if(this.persistentMvp)finishValleySpiritAdvance(w);
    }
    w.metrics.inFlight=this.unresolvedRequestIds();
   },()=>{if(eating)this.foodEvidence?.committed(eating,this.world.revision);});
@@ -443,7 +592,7 @@ export class ValleyRuntime {
   if(!this.acceptanceReady())return;
   if(!this.acceptanceAdmissionReady())return;
   if(!this.stopped)this.observeDecisionWaiters();
-  if(!this.providers.length||this.stopped)return;
+  if(!this.providers.length||this.stopped||this.world.valleySpiritClockPaused)return;
   const now=Date.now();
   const cooling=this.providers.every(provider=>now<Math.max(provider.blockedUntil,provider.admitAfter));
   if(cooling&&!this.observeResidentQuotaWaiting)return;
@@ -451,6 +600,10 @@ export class ValleyRuntime {
   const travellers=[...outsideCandidate(this.world),...foreignCandidates(this.world)];
   for(const visitor of travellers)if(!this.waitingSince.has(visitor.id))this.waitingSince.set(visitor.id,now);
   const candidates=[...residents,...travellers].filter(p=>!this.inFlight.has(p.id)&&(this.retryAt.get(p.id)??0)<=now);
+  // If new resident demand would be held by a spirit slot, ask that optional
+  // request to abort. Its unknown cost is settled conservatively; no resend.
+  if(this.spiritFlight&&candidates.length&&(this.occupiedSlots()+candidates.length>this.modelSlots||
+   this.occupiedProviderSlots(this.spiritFlight.provider)+candidates.length>this.spiritFlight.provider.slots))this.spiritFlight.controller.abort();
   // Publish actual waiting demand even when all local model slots are held.
   // This hook is only installed by the explicit disconnected quota bridge.
   const waitingForResidentSlot=()=>residents.some(p=>!this.inFlight.has(p.id)&&(this.retryAt.get(p.id)??0)<=now);
@@ -459,7 +612,7 @@ export class ValleyRuntime {
   // Need and elapsed opportunity come before a stable, non-roster tie breaker.
   candidates.sort((a,b)=>this.priority(b,now)-this.priority(a,now));
   for(const actor of candidates){
-   if(!this.acceptanceReady()||this.inFlight.size>=this.modelSlots)break;
+   if(!this.acceptanceReady()||this.occupiedSlots()>=this.modelSlots)break;
    const provider=this.providerFor(actor.id,now);
    if(provider)void this.decide(actor.id,provider);
   }
@@ -469,12 +622,19 @@ export class ValleyRuntime {
   const [primary,backup]=this.providers;
   const tryBackup=backup&&now>=Math.max(backup.blockedUntil,backup.admitAfter)&&(this.fallbackPending.has(actorId)||now<primary.blockedUntil);
   const provider=tryBackup?backup:primary;
-  if(now<Math.max(provider.blockedUntil,provider.admitAfter)||[...this.inFlight.values()].filter(p=>p===provider).length>=provider.slots)return;
+  if(now<Math.max(provider.blockedUntil,provider.admitAfter)||this.occupiedProviderSlots(provider)>=provider.slots)return;
   return provider;
  }
  private saveUsage(w:World,provider:Provider){
   if(this.selfHostedSafety){const records=w.metrics.selfHostedCooldowns??={};if(provider.limitCount)records[provider.model]={observedAt:provider.rateLimitedAt,blockedUntil:provider.blockedUntil,limitCount:provider.limitCount};else delete records[provider.model];}
   if(provider.budget)(w.metrics.usageWindow??={})[provider.model]=provider.budget.snapshot();}
+ private recordRateLimit(provider:Provider,started:number){
+  // A wave of already-dispatched failures is one shared provider limit event.
+  if(started<provider.blockedUntil)return;
+  provider.slots=Math.max(1,Math.floor(provider.slots/2));provider.successesSinceLimit=0;provider.transientFailures=0;
+  provider.limitCount=Math.min(6,provider.limitCount+1);provider.rateLimitedAt=Date.now();
+  provider.blockedUntil=provider.rateLimitedAt+cooldownDelay(provider.limitCount);
+ }
  private priority(p:Resident,now:number){
   const local=p.residency!=='outside',bodyDecision=local||regionalDecisionWait(this.world,p);
   const fast=this.fastClock,rate=this.world.clock.realMinutesPerDay;
@@ -577,7 +737,8 @@ export class ValleyRuntime {
    if(!this.acceptanceReady())return;
    this.decisionEvidence?.requestFinished(evidenceRequest,'reply',null,this.world.minute);
    if(!live()||!this.acceptanceReady())return;
-   if(charge)provider.budget!.finish(charge,Date.now(),result);
+   const reported=measuredUsage(this.world.metrics,result.inputTokens,result.outputTokens);
+   if(charge)provider.budget!.finish(charge,Date.now(),reported);
    this.replyFeedback.delete(actorId);
    if(started>=provider.blockedUntil){
     provider.limitCount=0;
@@ -590,7 +751,9 @@ export class ValleyRuntime {
     // requests and their conservative reservations remain unresolved.
     w.metrics.inFlight=w.metrics.inFlight.filter(id=>id!==actorId);
     const current=w.residents.find(p=>p.id===actorId);
-    this.saveUsage(w,provider);w.metrics.model=provider.model;w.metrics.lastLatencyMs=result.latencyMs;w.metrics.inputTokens+=result.inputTokens;w.metrics.outputTokens+=result.outputTokens;
+    this.saveUsage(w,provider);w.metrics.model=provider.model;
+    if(Number.isFinite(result.latencyMs)&&result.latencyMs>=0)w.metrics.lastLatencyMs=result.latencyMs;
+    w.metrics.inputTokens+=reported.inputTokens;w.metrics.outputTokens+=reported.outputTokens;
     if(foreign){
      const accepted=applyForeignDecision(w,actorId,revision,result.decision);
      if(!accepted.ok){rejection='foreign_changed';w.metrics.failures++;w.metrics.lastError=accepted.error??'外贸条件已变化';this.retryAt.set(actorId,Date.now()+replanDelayMs);return;}
@@ -629,7 +792,8 @@ export class ValleyRuntime {
    // original error visible without finishing/recounting the response again.
    if(requestToken.terminalCommitted)throw error;
    const stats=error instanceof DecisionError?error.stats:undefined;
-   if(charge)provider.budget!.finish(charge,Date.now(),stats);
+   const reported=stats?measuredUsage(this.world.metrics,stats.inputTokens,stats.outputTokens):undefined;
+   if(charge)provider.budget!.finish(charge,Date.now(),reported);
    const code=error instanceof Error?error.message:'model_failed';
    const safe=/^(model_http_\d{3}|model_incomplete|model_stream_error|model_context_limit|invalid_decision|unsupported_action|invalid_action)$/.test(code)?code:'model_timeout_or_invalid_response';
    this.decisionEvidence?.requestFinished(evidenceRequest,error instanceof Error&&error.name==='TimeoutError'?'timeout':'failed',safe,this.world.minute);
@@ -644,15 +808,7 @@ export class ValleyRuntime {
     this.replyFeedback.set(actorId,error.feedback);
    }
    if(!retryInPlace&&/^model_http_(401|402|403|404|429)$/.test(safe)){
-    // Several failures from one already-dispatched wave represent one limit event.
-    if(started>=provider.blockedUntil){
-     provider.slots=Math.max(1,Math.floor(provider.slots/2));
-     provider.successesSinceLimit=0;
-     provider.transientFailures=0;
-     provider.limitCount=Math.min(6,provider.limitCount+1);
-     provider.rateLimitedAt=Date.now();
-     provider.blockedUntil=provider.rateLimitedAt+cooldownDelay(provider.limitCount);
-    }
+    this.recordRateLimit(provider,started);
     retryDelay=Math.max(5000,provider.blockedUntil-Date.now());
    }else if(backup&&started>=provider.blockedUntil&&/^(model_http_5\d{2}|model_timeout_or_invalid_response|model_stream_error)$/.test(safe)){
     if(++provider.transientFailures>=3){
@@ -667,8 +823,9 @@ export class ValleyRuntime {
    this.retryAt.set(actorId,Date.now()+retryDelay);this.failures.set(actorId,safe);
    this.commit(w=>{
     this.saveUsage(w,provider);w.metrics.failures++;w.metrics.lastError=safe;
-    if(stats){w.metrics.inputTokens+=stats.inputTokens;w.metrics.outputTokens+=stats.outputTokens;w.metrics.lastLatencyMs=stats.latencyMs;}
-    if(!stats||retryInPlace&&!stats.inputTokens&&!stats.outputTokens)w.metrics.unmeteredFailures=(w.metrics.unmeteredFailures??0)+1;
+    if(reported){w.metrics.inputTokens+=reported.inputTokens;w.metrics.outputTokens+=reported.outputTokens;}
+    if(stats&&Number.isFinite(stats.latencyMs)&&stats.latencyMs>=0)w.metrics.lastLatencyMs=stats.latencyMs;
+    if(!reported||!reported.complete||retryInPlace&&!reported.inputTokens&&!reported.outputTokens)w.metrics.unmeteredFailures=(w.metrics.unmeteredFailures??0)+1;
     // A missing usage report remains explicitly unknown and keeps its budget;
     // only the already-accounted local wait ends. Unsent cancellation is separate.
     if(modelInvoked)w.metrics.inFlight=w.metrics.inFlight.filter(id=>id!==actorId);

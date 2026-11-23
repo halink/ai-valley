@@ -351,7 +351,7 @@ func _add_record(record: Dictionary, names: Dictionary) -> void:
 	_label(header, _moment(record.at), 14, Art.FADED).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var change_ink := Art.FADED if record.change.is_empty() else Art.INK
 	_label(section, _change_label(record.change), 15, change_ink, true)
-	var source: String = {"self": "亲历", "witness": "目睹", "heard": "听闻"}.get(record.source, "")
+	var source: String = {"self": "亲历", "witness": "目睹", "heard": "听闻", "divine": "谷灵神力"}.get(record.source, "")
 	var cause_label := "缘由"
 	if not source.is_empty(): cause_label += " · " + source
 	if record.source_at >= 0: cause_label += " · " + _moment(record.source_at)

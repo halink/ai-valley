@@ -14,6 +14,7 @@ import {readSeasonalLedger,type SeasonalLedger} from './seasonal-model-ledger.js
 import {validateSeasonalKnowledge} from '../world/mvp-seasonal-knowledge.js';
 import {validateMvpPreservation} from '../world/mvp-preservation.js';
 import {validateMvpClimate} from '../world/mvp-climate-state.js';
+import {validateValleySpiritEffects} from '../world/valley-spirit-intervention.js';
 import {hasMvpSpiritEffects,hasMvpSpiritEffectEvents,validateMvpSpiritEffects} from '../world/mvp-spirit-effects.js';
 import {validMvpFallenFruitSettlementLedger} from '../world/mvp-fallen-fruit-settlement.js';
 import type {World} from '../shared/types.js';
@@ -39,6 +40,26 @@ const owns=(v:object,key:string)=>Object.prototype.hasOwnProperty.call(v,key);
 // guessed from prefixes/regex. These modules have no writable format yet.
 const unsupportedUpgradeFields=['worldUpgrade','mvpGroundFruit','mvpSpiritEffects','spiritFruitSettlement','mvpSpiritFruitSettlement'] as const;
 const MAX_STATE_BYTES=256*1024*1024;
+const safeCount=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
+const spiritUsageFields=['requests','successes','failures','inputTokens','outputTokens'] as const;
+
+/** The new optional purpose counters are a subset of the ordinary account's
+ * already-persisted totals. Never infer missing historical usage or clear a
+ * pending intent merely because the purpose counters predate this version. */
+function assertSpiritModelMetrics(value:Record<string,unknown>):void {
+ const m=value.metrics;
+ if(!record(m)||!['valleySpiritUsage','valleySpiritInFlight','valleySpiritUnmetered'].some(k=>owns(m,k)))return;
+ if(value.mode!=='validation'||typeof value.id!=='string'||!value.id.startsWith('godot-mvp-')||owns(value,'mvpSeasonalModelVersion')||
+  spiritUsageFields.some(k=>!safeCount(m[k])))fail('save_invalid_valley_spirit_model_metrics');
+ const pending=m.valleySpiritInFlight,hasPending=owns(m,'valleySpiritInFlight');
+ if(hasPending&&(!record(pending)||Object.keys(pending).sort().join(',')!=='model,requestNumber'||typeof pending.model!=='string'||!pending.model||pending.model.length>128||
+  !safeCount(pending.requestNumber)||pending.requestNumber<1||pending.requestNumber>Number(m.requests)))fail('save_invalid_valley_spirit_model_intent');
+ const usage=m.valleySpiritUsage;
+ if(owns(m,'valleySpiritUsage')&&(!record(usage)||Object.keys(usage).length!==spiritUsageFields.length||
+  spiritUsageFields.some(k=>!owns(usage,k)||!safeCount(usage[k])||Number(usage[k])>Number(m[k]))||
+  Number(usage.successes)+Number(usage.failures)+(hasPending?1:0)!==Number(usage.requests)))fail('save_invalid_valley_spirit_model_usage');
+ if(owns(m,'valleySpiritUnmetered')&&(!safeCount(m.valleySpiritUnmetered)||m.valleySpiritUnmetered>Number(m.successes)))fail('save_invalid_valley_spirit_model_metrics');
+}
 
 /** Validate only the compatibility envelope, not every game's domain rule. */
 export function assertWorldCompatibility(value:unknown,allowMvpSpiritEffectFixture=false):asserts value is Record<string,unknown> {
@@ -57,6 +78,7 @@ function assertWorldCompatibilityInternal(value:unknown,allowMvpSpiritEffectFixt
  if(Array.isArray(value.events)&&value.events.some(e=>record(e)&&(owns(e,'mvpAgedFruitBirth')||owns(e,'mvpAgedFruitExpiry')||owns(e,'mvpAgedFruitPickup')||owns(e,'mvpAgedHeldFruitExpiry')||owns(e,'mvpAgedHeldFruitEaten'))))fail('save_sealed_aged_birth_requires_private_archive');
  // Reject presence, not a recognized version/truthy value. No upgrade escape.
  if(owns(value,'simulationOnly'))fail('save_simulation_only');
+ assertSpiritModelMetrics(value);
  if(owns(value,'mvpSeasonalModelVersion')&&(value.mvpSeasonalModelVersion!==1||value.mode!=='validation'))fail('save_seasonal_model_schema');
  try{validateSeasonalKnowledge(value as unknown as World);}catch{fail('save_invalid_mvpSeasonalKnowledge');}
  // Version 2 is exclusively the offline seasonal ledger format. Old
@@ -128,6 +150,7 @@ function assertWorldCompatibilityInternal(value:unknown,allowMvpSpiritEffectFixt
  if(!owns(value,'ledgerVersion')&&(!Array.isArray(value.events)||!Array.isArray(value.processed)))
   fail('save_missing_inline_ledger');
  const world=value as unknown as World;
+ try{validateValleySpiritEffects(world);}catch{fail('save_invalid_valley_spirit_effects');}
  try{validateFormalRainProvenance(world);}catch{fail('save_invalid_formalRainProvenance');}
  if(hasMvpSpiritEffects(world.mvpClimate)||hasMvpSpiritEffectEvents(world.events)){
   if(!allowMvpSpiritEffectFixture)fail('save_mvpSpiritEffects_requires_isolated_fixture');

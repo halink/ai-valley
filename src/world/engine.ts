@@ -11,6 +11,7 @@ import {validAgricultureAction,agriculturePlot,agricultureRoute,agricultureReaso
 import {allocateSoilWaterExecution,assertSoilWaterUnsettled,settleSoilWater} from './mvp-soil.js';
 import {minuteToClimateUs} from './mvp-climate.js';
 import {validateMvpClimate,advanceMvpClimate} from './mvp-climate-state.js';
+import {advanceSpiritLegacyWeather,naturalLegacyWeather,nextSpiritWeatherBoundary,spiritLegacyRainDuringDay,spiritWeatherWindows} from './valley-spirit-weather.js';
 import {advanceMvpResources,mvpResourceItem,noteMvpFruitGather} from './mvp-resources.js';
 import {isMvpSeedAction,mvpSeedReason,mvpSeedPlace,completeMvpSeed} from './mvp-seeds.js';
 import {mvpSleepProblem,mvpDiningPlace} from './mvp-rooms.js';
@@ -84,8 +85,8 @@ import {initializeIndustry,advanceIndustry,industryTarget,industryWorkError,comp
 import {itemLabels,goods} from '../shared/items.js';
 import {initializeEducation,advanceEducation,educationTarget,educationWorkError,completeEducation,educationConflict} from './education.js';
 import type {Action, Activity, Building, BuildingKind, Inventory, Plan, Resident, Vec, World} from '../shared/types.js';
-import {emitEvent} from './events.js';
-import {distance,findPath,same,walkable} from './navigation.js';
+import {emitEvent,emitLedgerEvent} from './events.js';
+import {canRestoreSolidResource,distance,findPath,same,walkable} from './navigation.js';
 import {visibleStreetDirectory} from './street-directory.js';
 import {advanceLife,recordDeath} from './life.js';
 import {careActionReason,isBasicCareWithdrawal,executeSocialAction} from './social.js';
@@ -734,8 +735,15 @@ export function stepWorld(world:World,minutes:number,options:{actionFailures?:St
  if(world.mode==='formal'){initializeSocialAppointments(world);initializePersonalFoodGifts(world);initializeAdultPresence(world);initializePregnancyPreparation(world);initializeEconomy(world);initializeCivic(world);initializeCommons(world);initializeWaterSupply(world);initializeProduction(world);initializeEmployment(world);initializeForeignTrade(world);initializeOutsideAid(world);initializeConstruction(world);initializeLandRights(world);initializeRegionSurveys(world);initializeEducation(world);initializeIndustry(world);initializeFerries(world);initializeRooms(world);initializeFood(world);initializeHealth(world);initializeLongCare(world);initializeEmergencyCare(world);initializeFunerary(world);initializeAgency(world);initializeAdoption(world);initializeFamilyRelocation(world);initializeDebt(world);initializeHousehold(world);initializeSocial(world);initializeCulture(world);}
  let left=minutes;
  while(exact!==undefined?world.minute<exact:left>0){
-  const remaining=exact!==undefined?exact-world.minute:left,dt=Math.min(1,remaining),previousDay=Math.floor(world.minute/DAY);
-  const climateStart=world.minute;world.minute=exact!==undefined&&dt===remaining?exact:world.minute+dt;advanceMvpClimate(world,climateStart);advanceMvpPreservation(world,climateStart);left-=dt;advanceFood(world);advanceCommons(world);syncFamilyEscorts(world);advanceFamilyRelocation(world,dt);beginRoomTick(world);syncMedicalTransport(world);
+  const remaining=exact!==undefined?exact-world.minute:left,step=Math.min(1,remaining),previousDay=Math.floor(world.minute/DAY);
+  const climateStart=world.minute,previousWeather=world.weather,ordinaryEnd=exact!==undefined&&step===remaining?exact:world.minute+step;
+  const nextMinute=nextSpiritWeatherBoundary(world,climateStart,ordinaryEnd),dt=nextMinute===ordinaryEnd?step:nextMinute-climateStart;
+  world.minute=nextMinute;advanceMvpClimate(world,climateStart);const spiritWeather=advanceSpiritLegacyWeather(world,climateStart);
+  for(const window of spiritWeatherWindows(world)){
+   if(climateStart<window.start&&window.start<=world.minute)emitLedgerEvent(world,{kind:'system',actors:[],place:world.map.entrance,text:'此前安排的谷灵天气已在世界中开始：'+(window.condition==='rain'?'下雨。':'晴朗。')});
+   if(climateStart<window.end&&window.end<=world.minute)emitLedgerEvent(world,{kind:'system',actors:[],place:world.map.entrance,text:'此次谷灵天气干预的游戏时间已结束。'});
+  }
+  advanceMvpPreservation(world,climateStart);left-=dt;advanceFood(world);advanceCommons(world);syncFamilyEscorts(world);advanceFamilyRelocation(world,dt);beginRoomTick(world);syncMedicalTransport(world);
   const beforeRelief=new Map(world.residents.map(r=>[r.id,{hunger:r.hunger,energy:r.energy}]));
   for(const r of world.residents){if(!living(r)){
     if(world.mode==='formal'&&r.residency==='outside'&&(r.activity&&isSelfCareAction(r.activity.action)||r.plan?.actions.some(isSelfCareAction)))failure(world,r,'已经离开谷内，原本人自理安排停止');
@@ -790,10 +798,11 @@ export function stepWorld(world:World,minutes:number,options:{actionFailures?:St
   advanceMvpResources(world);
   const day=Math.floor(world.minute/DAY);
   if(day!==previousDay){
-   const previousWeather=world.weather;world.weather=((day*17+world.seed)%11)<3?'rain':'sun';
+   if(!spiritWeather)world.weather=naturalLegacyWeather(world,day);
    observeFormalRainEdge(world,previousWeather);
-   for(const p of world.plots){if(!p.crop||p.crop.mvpCrop)continue;const def=world.definitions[p.crop.definition];if((def.data.seasons as string[]).includes(calendar(world.minute-1).season)&&(p.crop.wateredDay===previousDay||previousWeather==='rain'))p.crop.growth=Math.min(Number(def.data.growthDays),p.crop.growth+1);p.crop.lastGrowthDay=day;}
-   if(!world.production)for(const res of world.resources)if(!world.mvpResources?.renewal[res.id]&&res.regrowthDays>0&&res.amount<res.max&&world.minute-res.lastHarvest>=res.regrowthDays*DAY){res.amount=Math.min(res.max,res.amount+1);res.lastHarvest=world.minute;}
+   const legacyRained=spiritLegacyRainDuringDay(world,previousDay,previousWeather);
+   for(const p of world.plots){if(!p.crop||p.crop.mvpCrop)continue;const def=world.definitions[p.crop.definition];if((def.data.seasons as string[]).includes(calendar(world.minute-1).season)&&(p.crop.wateredDay===previousDay||legacyRained))p.crop.growth=Math.min(Number(def.data.growthDays),p.crop.growth+1);p.crop.lastGrowthDay=day;}
+   if(!world.production)for(const res of world.resources)if(!world.mvpResources?.renewal[res.id]&&res.regrowthDays>0&&res.amount<res.max&&world.minute-res.lastHarvest>=res.regrowthDays*DAY&&canRestoreSolidResource(world,res)){res.amount=Math.min(res.max,res.amount+1);res.lastHarvest=world.minute;}
   }
   reconcileMvpPreservation(world);
  }

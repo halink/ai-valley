@@ -3,7 +3,10 @@ import {lstatSync} from 'node:fs';
 import {runtimeOwnershipAnchor,type RuntimeOwnership} from './runtime-lock.js';
 import {rehearseDetachedNativeLot} from './valley-spirit-ordinary-g1-rehearsal.js';
 import {ownsOrdinaryCandidateReviewProof,type openOrdinaryCandidateSelection} from './valley-spirit-ordinary-multi-selection.js';
-import type {WorldStore} from './store.js';
+import type {World} from '../shared/types.js';
+import type {OrdinaryMultiCandidatePin,buildOrdinaryMultiCandidatePreview} from './valley-spirit-ordinary-multi-candidate.js';
+import type {openRulesNativeMultiFruitLease} from './valley-spirit-rules-fruit-renewal.js';
+import type {currentClosedRain} from './valley-spirit-persistent-rules-shadow.js';
 
 const MODE='ordinary-native-selected-detached-rehearsal/v1',SIGN='ordinary-native-selected-exact-review/v1';
 const exact=(v:unknown,k:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(p=>Object.hasOwn(v,p));
@@ -31,7 +34,12 @@ export function encodeSelectedOrdinaryRehearsal(t:unknown){
 type Proof=NonNullable<ReturnType<ReturnType<typeof openOrdinaryCandidateSelection>['reviewProof']>>;
 const positiveProofs=new WeakSet<object>();
 export function ownsSelectedPositiveRehearsal(v:unknown){return !!v&&typeof v==='object'&&positiveProofs.has(v);}
-type Evidence=NonNullable<ReturnType<WorldStore['readExactSelectedOrdinaryRehearsal']>>;
+// Historical fixture contracts retained only for validating existing private
+// formats. The ordinary WorldStore no longer exposes a selected rehearsal.
+type Evidence={w:World;site:OrdinaryMultiCandidatePin['sites'][number];
+ offer:NonNullable<ReturnType<typeof buildOrdinaryMultiCandidatePreview>>['offers'][number];
+ lot:NonNullable<ReturnType<ReturnType<typeof openRulesNativeMultiFruitLease>['inspect']>>['lots'][number];
+ rain:NonNullable<ReturnType<typeof currentClosedRain>>;headDigest:string;permissionVersion:number};
 export function openSelectedOrdinaryRehearsal(owner:RuntimeOwnership,pin:Pinned,selection:()=>Proof|null,current:(snapshot:string,n:number)=>Evidence|null){
  const o=runtimeOwnershipAnchor(owner);
  if(!o||!pins.delete(pin))throw Error('ordinary_selected_review_untrusted_owner');

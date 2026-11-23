@@ -67,7 +67,7 @@ static func valid(value: Variant, adopted := false) -> bool:
 static func from_snapshot(snapshot: Dictionary) -> Dictionary:
 	var world: Variant = snapshot.get("world")
 	var mode: Variant = snapshot.get("mvp")
-	if not world is Dictionary or not mode is Dictionary or mode.get("driver") != "local-rules": return {}
+	if not world is Dictionary or not mode is Dictionary: return {}
 	if world.has("mvpClimate"):
 		var state: Variant = world.mvpClimate
 		if world.get("mode") != "validation" or not state is Dictionary: return {}
@@ -76,6 +76,11 @@ static func from_snapshot(snapshot: Dictionary) -> Dictionary:
 		var sample: Variant = state.get("current")
 		if not valid(sample, true) or sample.schemaVersion != state.schemaVersion or sample.atUs != state.get("lastUs") or state.get("lastMinute") != world.get("minute"): return {}
 		return sample
+	# Ordinary model saves have the actual legacy two-state weather, not
+	# measured temperature/humidity. Expose only what the engine knows.
+	if mode.get("driver") in ["model", "disabled"] and world.get("mode") == "validation" and world.get("weather") in ["sun", "rain"]:
+		return {"legacyWeather":true, "condition":world.weather}
+	if mode.get("driver") != "local-rules": return {}
 	var sample: Variant = mode.get("environmentPreview")
 	return sample if mode.get("ephemeral") == true and valid(sample) else {}
 
@@ -105,11 +110,16 @@ func _line(parent: Control, font_size: int, ink: Color) -> Label:
 
 func present(value: Dictionary, minute: float, stale: bool) -> void:
 	var adopted: bool = value.get("observationOnly") == true or value.get("soilWater") == true or value.get("agriculture") == true
-	visible = valid(value, adopted)
+	var legacy: bool = value.get("legacyWeather") == true and value.get("condition") in ["sun", "rain"]
+	visible = legacy or valid(value, adopted)
 	if not visible: return
 	var season: String = ["春", "夏", "秋", "冬"][int(floor(minute / 1440.0 / 28.0)) % 4]
-	heading.text = "%s · %s  %.1f℃" % [season, CONDITIONS[value.condition], value.temperatureDeciC / 10.0]
-	readings.text = "湿度 %.1f%%  风 %.2f  日照 %.2f" % [value.relativeHumidityPermille / 10.0, value.windPermille / 1000.0, value.daylightPermille / 1000.0]
+	if legacy:
+		heading.text = "%s · %s" % [season, CONDITIONS[value.condition]]
+		readings.text = "温湿度尚未记录"
+	else:
+		heading.text = "%s · %s  %.1f℃" % [season, CONDITIONS[value.condition], value.temperatureDeciC / 10.0]
+		readings.text = "湿度 %.1f%%  风 %.2f  日照 %.2f" % [value.relativeHumidityPermille / 10.0, value.windPermille / 1000.0, value.daylightPermille / 1000.0]
 	caution.text = "天气数据已过期" if stale else ""
 	caution.visible = stale
 	sketch.condition = value.condition

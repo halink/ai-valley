@@ -14,10 +14,11 @@ import {enableCompletedMovement,completedMovementSnapshot,residentMovementSnapsh
 import {createServer,type Server} from 'node:http';
 import {preflightWorldSave} from './save-preflight.js';
 import {WorldStore} from './store.js';
-import {ValleyRuntime} from './runtime.js';
+import {ValleyRuntime,type ValleySpiritCompletion} from './runtime.js';
 import {acquireRuntimeOwnership,type RuntimeOwnership} from './runtime-lock.js';
 import {readSelfHostedConfig} from './self-hosted-config.js';
 import {createMvpWorld,mvpPhase} from './godot-mvp.js';
+import {createValleySpiritDialogueHttp,isValleySpiritAccessToken} from './valley-spirit-dialogue-http.js';
 import type {World} from '../shared/types.js';
 
 type MvpListenerOptions={database:string;port:number;webRoot?:string};
@@ -51,13 +52,15 @@ function listenMvp(server:Server,port:number){
  });
 }
 
-function serveMvpSnapshot(server:Server,web:GodotWebExport|undefined,snapshot:()=>unknown){
+function serveMvpSnapshot(server:Server,web:GodotWebExport|undefined,snapshot:()=>object,dialogue?:ReturnType<typeof createValleySpiritDialogueHttp>){
  server.on('request',(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
   if(web!==undefined&&serveGodotWeb(req,res,web))return;
+  if(dialogue?.handle(req,res))return;
   if(req.method!=='GET'){res.writeHead(405,{'Allow':'GET'});res.end('Read-only MVP');return;}
   if(req.url!=='/ai-town/api/world'){res.writeHead(404);res.end('Not found');return;}
-  res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(snapshot()));
+  const body=snapshot(),dialogueCapability=dialogue?.capability(req);
+  res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(dialogueCapability?{...body,valleySpiritDialogue:dialogueCapability}:body));
  });
 }
 
@@ -75,13 +78,21 @@ export function upgradeMvpWorld(world:World):boolean {
  return true;
 }
 
-export async function startPersistentMvp(options:MvpListenerOptions&{dayMinutes?:number;env:Readonly<Record<string,string|undefined>>;model?:ConstructorParameters<typeof ValleyRuntime>[2]}){
+export async function startPersistentMvp(options:MvpListenerOptions&{dayMinutes?:number;env:Readonly<Record<string,string|undefined>>;model?:ConstructorParameters<typeof ValleyRuntime>[2];valleySpiritAccessToken?:string;valleySpiritCompletion?:ValleySpiritCompletion}){
  const web=checkListener(options);
  const dayMinutes=options.dayMinutes??20;
  if(!Number.isFinite(dayMinutes)||dayMinutes<20||dayMinutes>1440)throw Error('godot_mvp_invalid_clock');
  const providers=readSelfHostedConfig(options.env);
+ const accessToken=isValleySpiritAccessToken(options.valleySpiritAccessToken)?options.valleySpiritAccessToken:undefined;
+ const spiritModel=options.env.VALLEY_SPIRIT_MODEL_ENABLED==='yes'&&accessToken!==undefined&&providers.length>0;
  const server=createServer();
  let owner:RuntimeOwnership|undefined,store:WorldStore|undefined,runtime:ValleyRuntime|undefined;
+ // This service can sit behind public HTTPS. Even direct loopback requires an
+ // explicit owner token; an absent token preserves the historical read-only API.
+ const dialogue=accessToken===undefined?undefined:createValleySpiritDialogueHttp(()=>runtime?.world,{accessToken,requireToken:true},{
+  complete:spiritModel?messages=>runtime?.completeValleySpirit(messages)??Promise.resolve(null):undefined,
+  applyEffect:(id,effect,requestDigest)=>runtime?.applyValleySpiritEffect(id,effect,requestDigest)??{status:'rejected',commandId:id,message:'当前世界还未就绪。'},
+ });
  let closing:Promise<void>|undefined,shutdownFailure:unknown;
  let stopped=false,storeClosed=false;
  const close=():Promise<void>=>closing??=(async()=>{
@@ -112,12 +123,13 @@ export async function startPersistentMvp(options:MvpListenerOptions&{dayMinutes?
    if(upgradeMvpWorld(saved))store.commit(saved,previous);
   }else store.commit(createMvpWorld(),null);
   // ValleyRuntime accounts for an interrupted request before it dispatches again.
-  runtime=new ValleyRuntime(store,providers,options.model,{mode:'validation',dayMinutes,modelSlots:4,selfHostedSafety:true});
+  runtime=new ValleyRuntime(store,providers,options.model,{mode:'validation',dayMinutes,modelSlots:4,selfHostedSafety:true,
+   valleySpiritModel:spiritModel?true:undefined,valleySpiritCompletion:spiritModel?options.valleySpiritCompletion:undefined});
   enableCompletedMovement(runtime.world);
   const driver=providers.length?'model':'disabled';
   const snapshot=()=>({...runtime!.snapshot(),roomViews:roomObservation(runtime!.world),observation:runtime!.mvpObservation(),relationshipHistory:relationshipObservation(runtime!.world),movement:completedMovementSnapshot(runtime!.world),residentMovement:residentMovementSnapshot(runtime!.world),capabilities:{active:['小地图只读观察','真实动作引擎','保存与恢复',providers.length?'模型已配置':'模型禁用，世界停表'],pending:['真实模型生活闭环验收','浏览器画面验收','绘本视觉样板']},mvp:{driver,ephemeral:false,notice:providers.length?'持久小山谷：模型决策已启用；调用成本及长期表现未经本客户端验证':'持久小山谷：模型未启用，世界停表；无规则回退',fault:runtime!.selfHostedUnresolved()?'unresolved_model_request':null,
    primary:providers[0]?.model??null,backup:providers[1]?.model??null,phases:Object.fromEntries(runtime!.world.residents.map(r=>[r.id,mvpPhase(r)]))}});
-  serveMvpSnapshot(server,web,snapshot);
+  serveMvpSnapshot(server,web,snapshot,dialogue);
   if(providers.length)runtime.start();
   return {runtime,server,snapshot,close};
  }catch(error){try{await close();}catch(cleanup){throw new AggregateError([error,cleanup],'godot_mvp_startup_cleanup_failed');}throw error;}

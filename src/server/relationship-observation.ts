@@ -12,16 +12,18 @@ export function relationshipObservation(world:World){
   directions.set(JSON.stringify([resident.id,relation.targetId]),0);
   if(relation.lastInterpretation)sourceIds.add(relation.lastInterpretation.sourceEventId);
  }
- const records:Array<Pick<WorldEvent,'id'|'at'|'text'|'interpretation'>>=[];
+ const records:Array<Pick<WorldEvent,'id'|'at'|'text'|'interpretation'|'valleySpiritEffect'>>=[];
  let open=directions.size;
  for(let i=world.events.length-1;i>=0&&open>0;i--){
-  const {id,at,kind,text,interpretation}=world.events[i];
-  if(kind!=='relationship'||!interpretation)continue;
-  const key=JSON.stringify([interpretation.observerId,interpretation.targetId]);
+  const {id,at,kind,text,interpretation,valleySpiritEffect}=world.events[i];
+  const effect=valleySpiritEffect?.effect;
+  const divine=effect?.type==='resident.relationship'?effect:undefined;
+  if(!divine&&(kind!=='relationship'||!interpretation))continue;
+  const key=JSON.stringify(divine?[divine.fromId,divine.toId]:[interpretation!.observerId,interpretation!.targetId]);
   const count=directions.get(key);
   if(count===undefined||count>=perDirection)continue;
-  records.push({id,at,text,interpretation});
-  sourceIds.add(interpretation.sourceEventId);
+  if(divine)records.push({id,at,text,valleySpiritEffect});
+  else {records.push({id,at,text,interpretation});sourceIds.add(interpretation!.sourceEventId);}
   directions.set(key,count+1);
   if(count+1===perDirection)open--;
  }
