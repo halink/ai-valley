@@ -151,7 +151,7 @@ func update_provisions(person: Dictionary, world: Dictionary, room: Dictionary =
 			if source.id == action.get("resourceId"):
 				gathering_kind = str(source.kind)
 				facing_target = Vector3(source.at.x,0,source.at.y)
-	elif action.get("type") in ["cook", "mvpCollectSeed", "mvpSaveSeed"] and person.get("roomAt") is Dictionary:
+	elif action.get("type") in ["cook", "mvpCookIngredients", "mvpTakeIngredients", "mvpCollectSeed", "mvpSaveSeed"] and person.get("roomAt") is Dictionary:
 		facing_target = Vector3(person.roomAt.x,0,person.roomAt.y-1)
 	elif action.get("type") in ["plant", "water", "harvest"]:
 		for plot in world.get("plots", []):
@@ -216,7 +216,8 @@ static func onsite_pose(person: Dictionary) -> String:
 	if not action is Dictionary: return "idle"
 	match action.get("type"):
 		"gather": return "gather"
-		"cook": return "cook"
+		"cook", "mvpCookIngredients": return "cook"
+		"mvpTakeIngredients": return "seed_collect"
 		"mvpCollectSeed": return "seed_collect"
 		"mvpSaveSeed": return "seed_save"
 		"plant": return "plant"

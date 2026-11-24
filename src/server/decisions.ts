@@ -1,5 +1,7 @@
 import {seasonalPersonalContext,seasonalPersonalNote} from './mvp-seasonal-context.js';
 import {mvpSeedPlace} from '../world/mvp-seeds.js';
+import {hasMvpKitchen,mvpCookingIngredientKeys} from '../world/mvp-pantry.js';
+import {MVP_HALL} from '../shared/mvp-hamlet.js';
 import {mvpThirst,mvpDrinkReason} from '../world/mvp-drinking.js';
 import {harvestMealEvidence,harvestMealRelevant} from './harvest-food-choices.js';
 import {socialAppointmentOpportunities,socialAppointmentNotes} from '../world/social-appointments.js';
@@ -64,7 +66,7 @@ import {passenger,expressiveTransportControl} from '../world/medical-transport.j
 import {healthOpportunities,healthNotes} from './health-opportunities.js';
 import {designOpportunities} from './design-opportunities.js';
 import {industryOpportunities} from './industry-opportunities.js';
-import {itemKeys,goods} from '../shared/items.js';
+import {itemKeys,goods,itemLabels} from '../shared/items.js';
 import {educationOpportunities,educationNotes} from './education-opportunities.js';
 import type { Action, DecisionContext, ModelDecision, Resident, World } from '../shared/types.js';
 import {dutyOpportunities} from './duty-opportunities.js';
@@ -125,15 +127,22 @@ export function decisionContext(world:World,actor:Resident):DecisionContext{
  const room=world.rooms&&actor.inside?world.buildings.find(b=>b.id===actor.inside):undefined;
  const roomEntry=room?roomLayout(world,room).entry:undefined;
  const talkDistance=(p:Resident)=>distance(roomEntry?actor.roomAt??roomEntry:actor.at,roomEntry?p.roomAt??roomEntry:p.at);
- const visibleActivity=(p:Resident)=>p.activity?.path.length||p.activity?.room?.path.length?'正在行走':p.activity?({gather:'正在采集',plant:'正在播种',water:'正在浇水',harvest:'正在收获',eat:'正在进食',sleep:'正在睡眠',cook:'正在烹饪',talk:'正在说话'} as Record<string,string>)[p.activity.action.type]??'正在活动':'在附近';
+ const visibleActivity=(p:Resident)=>p.activity?.path.length||p.activity?.room?.path.length?'正在行走':p.activity?({gather:'正在采集',plant:'正在播种',water:'正在浇水',harvest:'正在收获',eat:'正在进食',sleep:'正在睡眠',cook:'正在烹饪',mvpTakeIngredients:'正在领取食材',mvpCookIngredients:'正在烹饪',talk:'正在说话'} as Record<string,string>)[p.activity.action.type]??'正在活动':'在附近';
  const familyNotes=[relationshipNotes(world,actor),frontierHazardNotes(world,actor),promiseNotes(world,actor),householdNotes(world,actor),longCareNotes(world,actor),healthNotes(world,actor),personalObservations(world,actor),economyNotes(world,actor),premisesNotes(world,actor),civicNotes(world,actor),employmentNotes(world,actor),foreignNotes(world,actor),constructionNotes(world,actor),educationNotes(world,actor)].filter(Boolean).join(' ');
  const buildings=knownBuildings(world,actor),home=buildings.find(b=>b.id===actor.homeId);
  const bodyRules={...physiologyDefaults,...world.definitions[actor.physiologyDefinition??'life/physiology@1']?.data};
  const sleepFactor=laterLifeSleepFactor(ageYears(actor.bornAt,world.minute),bodyRules);
  const foodCoverage=world.mode==='formal'?residentFoodCoverage(world,actor):undefined;
  const knownAge=knownAgeYears(actor.bornAt,world.minute);
+ // A known public kitchen address is not evidence of its live inventory.
+ // A resident can attempt to collect from their remembered pantry; only
+ // entering the real hall reveals its current stock. Existing ordinary
+ // saves can choose their own cooking combinations without gaining stock.
+ const hall=hasMvpKitchen(world)&&actor.knownBuildings.includes(MVP_HALL)?world.buildings.find(b=>b.id===MVP_HALL):undefined;
+ const inHall=!!hall&&actor.inside===MVP_HALL&&!!actor.roomAt&&actor.at.x===hall.door.x&&actor.at.y===hall.door.y;
  const context:DecisionContext={
   mvpSeasonal:seasonalPersonalContext(world,actor),
+  ...(hall?{mvpKitchen:{buildingId:MVP_HALL,...(world.mvpPantry?{pantry:{ingredients:mvpCookingIngredientKeys.filter(key=>(world.mvpPantry!.initial[key]??0)>0),stock:inHall?{...world.mvpPantry.stock}:null}}:{})}}:{}),
   ...(mvpSeedPlace(world)&&actor.knownBuildings.includes('mvp-home')?{mvpSeeds:{buildingId:'mvp-home',stock:actor.inside==='mvp-home'?world.mvpSeeds!.stock:null,claimed:world.mvpSeeds!.claimed[actor.id]??0,saved:world.mvpSeeds!.saved[actor.id]??0}}:{}),
   ...(mvpThirst(world,actor)!==undefined?{mvpDrinking:{thirst:mvpThirst(world,actor)!,canDrink:mvpDrinkReason(world,actor)===null}}:{}),
   ...(world.mode==='formal'?{formal:{personalFoodGiftNotes:personalFoodGiftNotes(world,actor),socialAppointmentNotes:socialAppointmentNotes(world,actor),foodCoverage,personalFoodProcessing:personalFoodProcessing(world,actor),personalFoodFreshness:personalFoodFreshness(world,actor),careWithdrawalOnly:careWithdrawalOnly(world,actor),aboard:!!aboardFerry(world,actor.id),passenger:!!passenger(world,actor.id),expressiveEvacuationOnly:expressiveTransportControl(world,actor),familyTravelling:!!travellingFamily(world,actor.id)||!!familyPassenger(world,actor.id),frontier:world.scenario==='frontier',age:Math.floor(ageYears(actor.bornAt,world.minute)),knownAge:knownAge===null?null:Math.floor(knownAge),productiveFarming:Boolean(world.production),familyNotes,
@@ -224,6 +233,9 @@ ${choices.map(c=>c.id+'. '+c.label).join('\n')}
  }).join('；')}。`:'';
  const hasGoals=choices.some(c=>c.action.type==='agency'&&['reflect','conclude'].includes(c.action.operation));
  const chooseDuration=choices.some(c=>c.chooseDuration);
+ const chooseIngredients=choices.some(c=>c.chooseIngredients);
+ const pantry=context.mvpKitchen?.pantry;
+ const pantryNote=pantry?(pantry.stock===null?`你知道灶堂曾备有${pantry.ingredients.map(item=>itemLabels[item]).join('、')}，但你目前不在灶堂内，不知道当前余量，取材须到场核实。`:`你现在实际处于灶堂内，亲见共用食材余量：${pantry.ingredients.map(item=>itemLabels[item]+(pantry.stock![item]??0)+'份').join('、')}。库存有限，不会自动补充。`):'';
  const steps=maxPlanSteps(context);
  const sequence=steps>1?`若已有连贯安排，可以用 {"steps":[{"choice":"第一个编号"},{"choice":"第二个编号"}]} 按顺序选最多${steps}项。每一步自行填写该选项要求的字段。只确定第一步时，仍可只选一项。队列仅能使用本次列出的编号，不保证后续条件仍成立；执行失败会停止剩余计划并重新决定。`:'';
  const recovery=choices.some(c=>c.action.type==='sleep'&&c.chooseDuration)&&context.formal?.sleepRecoveryPerHour!==undefined?`实际睡眠每小时约恢复${Math.round(context.formal.sleepRecoveryPerHour*10)/10}点体力，上限100。原地停留不会恢复睡眠体力。`:'';
@@ -233,6 +245,7 @@ ${choices.map(c=>c.id+'. '+c.label).join('\n')}
  const bodyObservations=context.people.filter(p=>p.bodyObservation?.atMinute===context.minute).map(p=>`${p.name}：${p.bodyObservation!.signs.map(s=>bodySignLabels[s]).join('；')}`).join('。');
  const remaining=`
 ${seasonalPersonalNote(context)}
+${pantryNote}
 ${context.mvpDrinking?`本人MVP口渴：${context.mvpDrinking.thirst.toFixed(2)}/100；常温每720分钟增加50，饮用一份清水缓解50。尚无缺水伤害。取水不等于饮水，饮用须自行选择。`:""}
 ${context.formal?.socialAppointmentNotes?'本人持久记得的日常约见（不是远程事实）：\n'+context.formal.socialAppointmentNotes:''}
 ${foodGiftNotes?foodGiftNotes+'\n':''}${berryNotes?berryNotes+'\n':''}${personalFoodFreshnessNote(context,choices)}
@@ -248,7 +261,7 @@ ${a.lastFailure?'上次行动未成：'+a.lastFailure+'。':''}${memory?'你的�
 ${feedback?`上一份回复未能执行。${feedback}你仍可选择任何当前列出的行动。`:''}
 请自主选择下面的行为。你也可先写自己的长期目标以聚焦某个领域，或自愿接受有限日常分支，系统不会替你设目标。只为你自己决定，不代替别人说话或同意。规则负责走路和执行，不会替你选择。
 ${choices.map(c=>`${c.id}. ${c.label}`).join('\n')}
-无需额外内容的选项用 {"choice":"选中的编号"}。${sequence}${chooseDuration?'选择注明填写 minutes 的睡眠或停留时，必须同时填写本人决定的整数分钟，1–720。':''}${hasGoals?'如果选择写目标或回顾目标，必须返回 {"choice":"选中的编号","text":"你本人写下的目标或感想"}，不能只给编号。':''}说话时加text写你自己的一句话；交换提议加give和want写物品与数量；其他选项按各自注明的字段填写。只输出JSON，不要解释或Markdown。`;
+无需额外内容的选项用 {"choice":"选中的编号"}。${sequence}${chooseDuration?'选择注明填写 minutes 的睡眠或停留时，必须同时填写本人决定的整数分钟，1–720。':''}${chooseIngredients?'食材选项必须加 ingredients 对象：键为该行注明的食材英文名，值为本人选择的正整数份数，不超每项上限及合计12份。烹饪只消耗自己的实际食材且必须产出1–6份餐食；搭配由你决定，不存在固定食谱。领取、烹饪、进食是三个独立的行为，你也可以选择不领取、不烹饪或不进食。':''}${hasGoals?'如果选择写目标或回顾目标，必须返回 {"choice":"选中的编号","text":"你本人写下的目标或感想"}，不能只给编号。':''}说话时加text写你自己的一句话；交换提议加give和want写物品与数量；其他选项按各自注明的字段填写。只输出JSON，不要解释或Markdown。`;
  const render=(familyNotes:string):ModelMessage[]=>[{role:'user',content:`只输出一个 JSON 对象，直接选择实际列出的编号；没有要求的字段不填写。
 ${state}${familyNotes}${remaining}`}];
  let messages=render(notes);
@@ -300,6 +313,7 @@ export function parseModelCompletion(context:DecisionContext,prepared:ReturnType
   const feedback=code==='invalid_personal_goal'
    ?'你选择了写目标或回顾目标，但没有给出合格的 text。若仍作此选择，请写出自己的文字（1–240字）。'
    :code==='invalid_gather_quantity'?'采集选项需要 quantity：请填写从 1 到该选项注明上限的整数份数，不要省略或填写小数。'
+   :code==='invalid_ingredients'?'选择食材时必须给 ingredients 对象，使用该选项列出的英文食材键及每种正整数份数，遵守各项上限与合计最多12份；烹饪组合的总营养还必须足以产出1–6份餐食。'
    :code==='invalid_rest_duration'?'选择了需要时长的睡眠或停留。若仍作此选择，请填写 minutes，取值为本人决定的 1–720 整数分钟。'
    :code==='repeated_active_goal'?'同一个目标已生效，无需再登记。请决定接下来做什么；如果改变了目标，可以写下新的打算。'
    :'请检查选项编号和该行要求的字段，按要求填全并只输出一个 JSON 对象。';

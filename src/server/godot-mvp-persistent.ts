@@ -1,6 +1,7 @@
 import {rejectMvpClimateForModels} from '../world/mvp-climate-state.js';
 import {adoptMvpResources,validateMvpResources} from '../world/mvp-resources.js';
 import {adoptMvpSeeds,validateMvpSeeds} from '../world/mvp-seeds.js';
+import {hasMvpKitchen,validateMvpPantry} from '../world/mvp-pantry.js';
 import {assertGodotWebExport,serveGodotWeb,type GodotWebExport} from './godot-web.js';
 import {roomObservation} from './room-observation.js';
 import {relationshipObservation} from './relationship-observation.js';
@@ -30,6 +31,7 @@ export function assertMvpWorld(world:World){
  validateMvpDrinking(world);
  validateMvpRooms(world);
  validateMvpSeeds(world);
+ validateMvpPantry(world);
  validateMvpResources(world);
 }
 /** Reject another project's DB before the WorldStore constructor can migrate its schema. */
@@ -127,7 +129,7 @@ export async function startPersistentMvp(options:MvpListenerOptions&{dayMinutes?
    valleySpiritModel:spiritModel?true:undefined,valleySpiritCompletion:spiritModel?options.valleySpiritCompletion:undefined});
   enableCompletedMovement(runtime.world);
   const driver=providers.length?'model':'disabled';
-  const snapshot=()=>({...runtime!.snapshot(),roomViews:roomObservation(runtime!.world),observation:runtime!.mvpObservation(),relationshipHistory:relationshipObservation(runtime!.world),movement:completedMovementSnapshot(runtime!.world),residentMovement:residentMovementSnapshot(runtime!.world),capabilities:{active:['小地图只读观察','真实动作引擎','保存与恢复',providers.length?'模型已配置':'模型禁用，世界停表'],pending:['真实模型生活闭环验收','浏览器画面验收','绘本视觉样板']},mvp:{driver,ephemeral:false,notice:providers.length?'持久小山谷：模型决策已启用；调用成本及长期表现未经本客户端验证':'持久小山谷：模型未启用，世界停表；无规则回退',fault:runtime!.selfHostedUnresolved()?'unresolved_model_request':null,
+  const snapshot=()=>({...runtime!.snapshot(),roomViews:roomObservation(runtime!.world),observation:runtime!.mvpObservation(),relationshipHistory:relationshipObservation(runtime!.world),movement:completedMovementSnapshot(runtime!.world),residentMovement:residentMovementSnapshot(runtime!.world),capabilities:{active:['小地图只读观察','真实动作引擎','保存与恢复',...(hasMvpKitchen(runtime!.world)?['自行搭配食材烹饪']:[]),...(runtime!.world.mvpPantry?['有限开局食材柜']:[]),providers.length?'模型已配置':'模型禁用，世界停表'],pending:['真实模型生活闭环验收','浏览器画面验收','绘本视觉样板']},mvp:{driver,ephemeral:false,notice:providers.length?'持久小山谷：模型决策已启用；调用成本及长期表现未经本客户端验证':'持久小山谷：模型未启用，世界停表；无规则回退',fault:runtime!.selfHostedUnresolved()?'unresolved_model_request':null,
    primary:providers[0]?.model??null,backup:providers[1]?.model??null,phases:Object.fromEntries(runtime!.world.residents.map(r=>[r.id,mvpPhase(r)]))}});
   serveMvpSnapshot(server,web,snapshot,dialogue);
   if(providers.length)runtime.start();

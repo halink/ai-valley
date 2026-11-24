@@ -10,6 +10,7 @@ import {rejectSealedAgedBirthOnGenericPath} from './valley-spirit-aged-birth-arc
 import {assertFormalBerryMirrorHeader} from './valley-spirit-formal-berry-authority.js';
 import {validateFormalRainProvenance} from '../world/formal-rain-provenance.js';
 import {validateMvpRooms} from '../world/mvp-rooms.js';
+import {validateMvpPantry} from '../world/mvp-pantry.js';
 import {readSeasonalLedger,type SeasonalLedger} from './seasonal-model-ledger.js';
 import {validateSeasonalKnowledge} from '../world/mvp-seasonal-knowledge.js';
 import {validateMvpPreservation} from '../world/mvp-preservation.js';
@@ -95,6 +96,7 @@ function assertWorldCompatibilityInternal(value:unknown,allowMvpSpiritEffectFixt
  }else if(value.schemaVersion!==1)fail('save_unsupported_world_schema');
  else if(owns(value,'mvpSeasonalModelVersion'))fail('save_seasonal_model_schema');
  try{validateMvpPreservation(value as unknown as World);}catch{fail('save_invalid_mvpPreservation');}
+ try{validateMvpPantry(value as unknown as World);}catch{fail('save_invalid_mvpPantry');}
  if(privateEating&&!exactDisposableEating(value as unknown as World,privateEating))fail('save_disposable_invalid_aged_eating');
  if(Array.isArray(value.residents))for(const r of value.residents){
   if(!record(r))continue;

@@ -3,6 +3,7 @@ extends RefCounted
 const Craft = preload("res://valley_craft.gd")
 const Architecture = preload("res://valley_architecture.gd")
 const SeedObservation = preload("res://seed_observation.gd")
+const Snapshot = preload("res://snapshot.gd")
 const FONT = preload("res://art/fonts/ValleyCJK-Regular.otf")
 const SHADOW = preload("res://art/courtyard_shadow.gdshader")
 
@@ -67,6 +68,8 @@ func build(terrain: Node3D, room: Dictionary, shared: bool, dining: bool) -> voi
 			"station":
 				if slot.get("key") == "mvp-seed":
 					_seed_bench(terrain, slot.at)
+				elif slot.get("key") == "mvp-pantry":
+					_pantry_shelf(terrain, slot.at)
 			"seat":
 				if style == "hall" and slot.at.y != 8:
 					_stool(terrain, Vector3(slot.at.x, 0, slot.at.y))
@@ -363,12 +366,12 @@ func paint_cooking(root: Node3D, world: Dictionary, room: Dictionary, id: String
 	for slot in room.slots:
 		if slot.kind != "kitchen": continue
 		for person in world.get("residents", []):
-			if person.get("inside") != id or person.get("roomAt") != slot.at: continue
+			if person.get("inside") != id or person.get("status") != "alive" or person.get("roomAt") != slot.at: continue
 			var activity: Variant = person.get("activity")
-			if not activity is Dictionary or activity.get("action", {}).get("type") != "cook": continue
+			if not activity is Dictionary or activity.get("action", {}).get("type") not in ["cook", "mvpCookIngredients"]: continue
 			if not activity.get("path", []).is_empty() or float(activity.get("remaining", 0)) <= 0: continue
 			var journey: Variant = activity.get("room")
-			if journey is Dictionary and not journey.get("path", []).is_empty(): continue
+			if journey is Dictionary and (journey.get("mode") == "exit" or not journey.get("path", []).is_empty()): continue
 			_steam(root, _hearth_position(slot.at), float(world.minute))
 			break
 
@@ -378,6 +381,82 @@ func _steam(root: Node3D, at: Vector3, minute: float) -> void:
 		var wisp := craft.orb(root, at + Vector3(-.24 + sin(i * 2.1 + drift * 2.0) * .18, 1.18 + drift * .55, .095),
 			Vector3(.14 + drift * .13, .04, .075), craft.mat("e3e0cc"))
 		wisp.rotation.z = .35 - drift * .65
+
+# Open cedar shelving on the existing wall strip, behind the real work cell.
+# Decorative geometry does not occupy any additional walkable room squares.
+func _pantry_shelf(root: Node3D, slot: Dictionary) -> void:
+	var at := Vector3(slot.x, 0, slot.y - 1)
+	var frame := craft.painted.get_material("timber")
+	var wood := craft.painted.get_material("wood")
+	var board := craft.painted.get_material("light_wood")
+	for x in [-1.21, 0., 1.21]:
+		craft.box(root, at + Vector3(x, .90, 0), Vector3(.10, 1.56, .60), frame)
+	for y in [.16, .91, 1.65]:
+		craft.box(root, at + Vector3(0, y, 0), Vector3(2.56, .105, .66), board)
+		craft.box(root, at + Vector3(0, y - .045, .344), Vector3(2.52, .075, .038), wood)
+	craft.box(root, at + Vector3(0, .90, -.31), Vector3(2.48, 1.56, .06), wood)
+	for x in [-1.16, 1.16]:
+		craft.box(root, at + Vector3(x, .069, .06), Vector3(.15,.14,.48), frame)
+
+func paint_pantry(root: Node3D, world: Dictionary, room: Dictionary, id: String) -> void:
+	if id != "mvp-home": return
+	var slot: Dictionary = {}
+	for entry in room.get("slots", []):
+		if entry.get("key") == "mvp-pantry": slot = entry
+	if slot.is_empty(): return
+	var at := Vector3(slot.at.x, 0, slot.at.y - 1)
+	var pantry := Snapshot.pantry_state(world)
+	if not pantry.is_empty():
+		var goods := Node3D.new()
+		root.add_child(goods)
+		# Each little group is a proportional illustration, not a literal unit.
+		# A zero balance always leaves its bay bare; the label gives exact counts.
+		for index in range(Snapshot.PANTRY_ITEMS.size()):
+			var item: String = Snapshot.PANTRY_ITEMS[index]
+			var initial := float(pantry.initial[item])
+			var stock := float(pantry.stock[item])
+			if stock <= 0 or initial <= 0: continue
+			var count := clampi(ceili(stock / initial * 3.0), 1, 3)
+			var bay := at + Vector3(-.60 if index % 2 == 0 else .60, 1.018 if index < 2 else .268, .035)
+			for i in range(count):
+				_pantry_bundle(goods, item, bay + Vector3((i - (count - 1) * .5) * .34, 0, 0))
+		craft.batch(goods)
+	var label := Label3D.new()
+	label.text = "食材柜\n" + Snapshot.pantry_stock_lines(world)
+	label.font = FONT
+	label.font_size = 29
+	label.pixel_size = .008
+	label.modulate = Color("554c3b")
+	label.outline_modulate = Color("f1e2bf")
+	label.outline_size = 6
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position = at + Vector3(0,2.03,.39)
+	root.add_child(label)
+
+func _pantry_bundle(root: Node3D, item: String, at: Vector3) -> void:
+	match item:
+		"grain":
+			# Cloth sacks tied at the neck.
+			craft.orb(root, at + Vector3.UP * .19, Vector3(.30,.38,.36), craft.painted.get_material("cream_linen"))
+			craft.orb(root, at + Vector3.UP * .36, Vector3(.16,.13,.17), craft.mat("cbb38c"))
+			craft.orb(root, at + Vector3.UP * .325, Vector3(.17,.027,.18), craft.mat("9a7955"))
+		"turnip":
+			craft.orb(root, at + Vector3.UP * .043, Vector3(.32,.12,.37), craft.painted.get_material("woven"))
+			for side in [-1, 1]:
+				var vegetable := at + Vector3(side * .075, .16, .003)
+				craft.orb(root, vegetable, Vector3(.16,.20,.19), craft.mat("ddcda6"))
+				craft.orb(root, vegetable + Vector3(side*.023,.106,0), Vector3(.058,.13,.07), craft.mat("84966a")).rotation.z = -side * .30
+		"driedFish":
+			craft.orb(root, at + Vector3.UP * .027, Vector3(.30,.065,.40), craft.painted.get_material("woven"))
+			for i in range(2):
+				var fish := at + Vector3(0,.09 + i * .055,.018)
+				craft.orb(root, fish, Vector3(.13,.053,.30), craft.mat("ab8d73"))
+				craft.box(root, fish + Vector3(0,0,-.14), Vector3(.16,.027,.085), craft.mat("8e7159")).rotation.y = .17
+		"water":
+			# Celadon jars, full silhouette separate from the grain sacks above.
+			craft.orb(root, at + Vector3.UP * .20, Vector3(.31,.39,.37), craft.mat("859d92"))
+			craft.rod(root, at + Vector3.UP * .33, at + Vector3.UP * .42, .094, .84, craft.mat("94a69c"))
+			craft.orb(root, at + Vector3.UP * .427, Vector3(.22,.049,.22), craft.mat("b29b77"))
 
 # The station is furnished only when the server supplies its real room slot.
 func _seed_bench(root: Node3D, slot: Dictionary) -> void:

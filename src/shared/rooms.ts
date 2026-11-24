@@ -38,6 +38,7 @@ export function roomLayout(w:World,b:Building):RoomLayout {
  if(b.kind==='greenhouse')for(let i=0;i<4;i++)slots.push({key:'crop:'+i,kind:'crop',at:{x:i%2?10:4,y:i<2?8:12}});
  const hall=hamlet&&b.id===MVP_HALL;
  if(hall&&w.mvpSeeds)slots.push({key:'mvp-seed',kind:'station',at:{x:3,y:4}});
+ if(hall&&w.mvpPantry)slots.push({key:'mvp-pantry',kind:'station',at:{x:cols-4,y:4}});
  if(hall)for(const [i,at] of [{x:center-1,y:8},{x:center+1,y:8},{x:center-3,y:7},{x:center+2,y:7}].entries())slots.push({key:'mvp-dining:'+i,kind:'seat',at});
  const blocked:Vec[]=[];if(!['barn','greenhouse'].includes(b.kind))for(let x=center-2;x<=center+1;x++)for(let y=6;y<=7;y++)blocked.push({x,y});
  blocked.push(...bedFootprint(slots));
@@ -87,6 +88,8 @@ export function actionRoom(w:World,r:Resident,a:Activity):{building:Building;key
   id=MVP_HALL;key=action.operation==='cook'?'kitchen':'mvp-seed';
  }else if((action.type==='mvpCollectSeed'||action.type==='mvpSaveSeed')&&hasMvpHamlet(w)&&w.mvpSeeds){
   id=MVP_HALL;key='mvp-seed';
+ }else if(action.type==='mvpTakeIngredients'||action.type==='mvpCookIngredients'){
+  id=MVP_HALL;key=action.type==='mvpTakeIngredients'?'mvp-pantry':'kitchen';
  }else if(action.type==='personalFoodGift'){
   if(action.operation!=='deliver'&&action.operation!=='return')return null;const c=w.personalFoodGifts?.gifts.find(c=>c.id===action.giftId);if(!c?.location.inside||!c.location.roomAt)return null;id=c.location.inside;target={...c.location.roomAt};key='personal-food-gift:'+c.id;
  }else if(action.type==='pregnancyPreparation'&&action.operation==='attend'){

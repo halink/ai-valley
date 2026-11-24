@@ -87,8 +87,7 @@ static func activity_label(person: Dictionary) -> String:
 	var activity = person.get("activity")
 	if not activity is Dictionary:
 		return "暂无进行中行为 · 决策状态未知"
-	var action_type = activity.get("action", {}).get("type", "unknown")
-	var purpose := action_name(str(action_type), str(activity.get("action", {}).get("operation", "")))
+	var purpose := _action_summary(activity.get("action", {}))
 	if not activity.get("path", []).is_empty() or (activity.get("room") is Dictionary and not activity.room.get("path", []).is_empty()):
 		return "移动中 · 接下来：" + purpose
 	return "到达现场：" + purpose
@@ -172,6 +171,55 @@ static func inventory_label(person: Dictionary) -> String:
 			entries.append(item_name(str(key)) + "：" + number_label(value))
 	return "库存：" + (", ".join(entries) if not entries.is_empty() else "空")
 
+# The pantry is optional for old saves, and a malformed or absent stock is not
+# evidence of an empty shelf. Observation uses only the supplied balances.
+const PANTRY_ITEMS = ["grain", "turnip", "driedFish", "water"]
+
+static func pantry_state(world: Dictionary) -> Dictionary:
+	var pantry: Variant = world.get("mvpPantry")
+	if not pantry is Dictionary or pantry.get("version") != 1 or not pantry.get("initial") is Dictionary or not pantry.get("stock") is Dictionary:
+		return {}
+	for item in PANTRY_ITEMS:
+		var initial = pantry.initial.get(item)
+		var remaining = pantry.stock.get(item)
+		if not (initial is int or initial is float) or not (remaining is int or remaining is float): return {}
+		if not is_finite(initial) or not is_finite(remaining) or initial != floor(initial) or remaining != floor(remaining): return {}
+		if initial < 0 or remaining < 0 or remaining > initial or initial > 9007199254740991: return {}
+	return pantry
+
+static func pantry_summary(world: Dictionary) -> String:
+	var pantry := pantry_state(world)
+	if pantry.is_empty(): return "食材余量未知" if world.has("mvpPantry") else ""
+	var stock: Dictionary = pantry.stock
+	return "食材余 %s 份" % number_label(stock.grain + stock.turnip + stock.driedFish)
+
+static func pantry_stock_lines(world: Dictionary) -> String:
+	var pantry := pantry_state(world)
+	if pantry.is_empty(): return "余量未知"
+	var lines: Array[String] = []
+	for item in PANTRY_ITEMS:
+		lines.append("%s %s" % ["清水" if item == "water" else item_name(item), number_label(pantry.stock[item])])
+	return lines[0] + " · " + lines[1] + "\n" + lines[2] + " · " + lines[3]
+
+static func ingredient_label(ingredients: Variant) -> String:
+	if not ingredients is Dictionary or ingredients.is_empty(): return "食材未知"
+	var keys: Array = ingredients.keys()
+	keys.sort()
+	var entries: Array[String] = []
+	for key in keys:
+		var count = ingredients[key]
+		if not (count is int or count is float) or not is_finite(count) or count <= 0 or count != floor(count):
+			return "食材未知"
+		entries.append("%s×%s" % [item_name(str(key)), number_label(count)])
+	return "、".join(entries)
+
+static func _action_summary(action: Dictionary) -> String:
+	var kind := str(action.get("type", ""))
+	var label := action_name(kind, str(action.get("operation", "")))
+	if kind in ["mvpTakeIngredients", "mvpCookIngredients"]:
+		label += "（" + ingredient_label(action.get("ingredients")) + "）"
+	return label
+
 static func action_detail(person: Dictionary) -> String:
 	var activity = person.get("activity")
 	if not activity is Dictionary:
@@ -231,8 +279,11 @@ static func life_action(person: Dictionary, world: Dictionary, room_layouts: Dic
 	var path = activity.get("path", [])
 	var room = activity.get("room")
 	var travelling: bool = path is Array and not path.is_empty()
-	if room is Dictionary and room.get("path") is Array: travelling = travelling or not room.path.is_empty()
-	return "在路上 · 去" + verb if travelling else "正在" + verb
+	if room is Dictionary and room.get("path") is Array: travelling = travelling or not room.path.is_empty() or room.get("mode") == "exit"
+	var label := "在路上 · 去" + verb if travelling else "正在" + verb
+	if kind in ["mvpTakeIngredients", "mvpCookIngredients"]:
+		label += " · " + ingredient_label(action.get("ingredients"))
+	return label
 
 # The current accepted plan is an explicit game artifact, not hidden model reasoning.
 # Never fall back to person.intention: that text can outlive its completed plan.
@@ -252,7 +303,7 @@ static func plan_summary(person: Dictionary) -> String:
 		if intention.length() > 240: declared += "…"
 	var queued: Array[String] = []
 	for action in plan.actions.slice(0, 5):
-		queued.append(action_name(str(action.get("type", "")), str(action.get("operation", ""))) if action is Dictionary else "未知行为")
+		queued.append(_action_summary(action) if action is Dictionary else "未知行为")
 	var next := "无后续动作"
 	if not queued.is_empty():
 		next = " → ".join(queued)
@@ -357,7 +408,7 @@ static func resident_room_position(at: Variant, room: Dictionary) -> bool:
 # Central vocabulary for protocol enums; extend here when adding actions/items.
 # Unknown protocol identifiers are not user-facing names.
 static func item_name(code: String) -> String:
-	return {"springSeed": "春秋芜菁种", "springRoot": "春秋芜菁", "summerSeed": "夏根种", "summerRoot": "夏根", "winterSeed": "冬根种", "winterRoot": "冬根", "preserve": "水果罐藏", "meal": "餐食", "seed": "种子", "turnip": "根菜", "berry": "浆果", "fruit": "野果", "water": "水", "wood": "木材", "stone": "石头", "fish": "鱼", "grain": "谷物", "meat": "肉", "bread": "面包"}.get(code, "未知物品")
+	return {"springSeed": "春秋芜菁种", "springRoot": "春秋芜菁", "summerSeed": "夏根种", "summerRoot": "夏根", "winterSeed": "冬根种", "winterRoot": "冬根", "preserve": "水果罐藏", "meal": "餐食", "seed": "种子", "turnip": "根菜", "berry": "浆果", "fruit": "野果", "water": "清水", "wood": "木材", "stone": "石头", "fish": "鱼", "grain": "谷物", "meat": "肉", "bread": "面包", "egg": "鸡蛋", "milk": "鲜奶", "cheese": "奶酪", "perch": "鲜湖鲈", "carp": "鲜河鲤", "catfish": "鲜夜鲶", "bream": "鲜雨鲂", "snapper": "鲜海鲷", "cod": "鲜寒水鳕", "crucian": "鲜冬鲫", "duckEgg": "鸭蛋", "driedFish": "鱼干"}.get(code, "未知物品")
 
 static func action_name(code: String, operation := "") -> String:
 	if code == "mvpShelter": return "前往共屋避雨"
@@ -366,7 +417,7 @@ static func action_name(code: String, operation := "") -> String:
 		return {"install":"安装罐藏工位", "preserve":"制作水果罐藏"}.get(operation, "未知罐藏劳动")
 	if code == "mvpAgriculture":
 		return {"collectSeed":"领取三季种子", "plant":"播种根菜", "harvest":"收获根菜", "clear":"清理作物", "saveSeed":"根菜留种", "cook":"烹饪根菜"}.get(operation, "未知新作物劳动")
-	return {"mvpCollectSeed": "领取种子", "mvpSaveSeed": "留种", "cook": "做饭", "plant": "播种", "water": "浇水", "harvest": "收获", "wait": "等待", "gather": "采集", "eat": "进食", "mvpDrink": "饮水", "rest": "休息", "move": "移动", "sleep": "睡觉", "fish": "钓鱼", "talk": "交谈"}.get(code, "未知行为")
+	return {"mvpCollectSeed": "领取种子", "mvpSaveSeed": "留种", "cook": "做饭", "mvpTakeIngredients": "领取食材", "mvpCookIngredients": "烹饪", "plant": "播种", "water": "浇水", "harvest": "收获", "wait": "等待", "gather": "采集", "eat": "进食", "mvpDrink": "饮水", "rest": "休息", "move": "移动", "sleep": "睡觉", "fish": "钓鱼", "talk": "交谈"}.get(code, "未知行为")
 
 static func error_name(code: String) -> String:
 	return {"http_429": "请求受限（HTTP 429）", "http_error": "服务响应错误", "invalid_response": "响应格式无效", "unresolved_request": "请求未完成", "other_failure": "其他错误"}.get(code, "未知")

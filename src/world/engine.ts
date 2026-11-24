@@ -14,6 +14,7 @@ import {validateMvpClimate,advanceMvpClimate} from './mvp-climate-state.js';
 import {advanceSpiritLegacyWeather,naturalLegacyWeather,nextSpiritWeatherBoundary,spiritLegacyRainDuringDay,spiritWeatherWindows} from './valley-spirit-weather.js';
 import {advanceMvpResources,mvpResourceItem,noteMvpFruitGather} from './mvp-resources.js';
 import {isMvpSeedAction,mvpSeedReason,mvpSeedPlace,completeMvpSeed} from './mvp-seeds.js';
+import {hasMvpKitchen,isMvpKitchenAction,mvpKitchenReason,mvpKitchenPlace,mvpCookYield,validMvpIngredients,completeMvpKitchen} from './mvp-pantry.js';
 import {mvpSleepProblem,mvpDiningPlace} from './mvp-rooms.js';
 import {hasMvpHamlet,MVP_HALL} from '../shared/mvp-hamlet.js';
 import {advanceMvpThirst,mvpThirst,mvpDrinkReason,completeMvpDrink} from './mvp-drinking.js';
@@ -116,7 +117,7 @@ const allowedAboard=(a:Action)=>['wait','eat','talk','ferry'].includes(a.type)||
 const selfCareTransportBlocked=(w:World,r:Resident,a:Action)=>isSelfCareAction(a)&&(aboardFerry(w,r.id)&&!allowedAboard(a)||(travellingFamily(w,r.id)||familyPassenger(w,r.id)||passenger(w,r.id))&&a.type!=='wait');
 const living=(r:Resident)=>r.status==='alive'&&r.residency!=='outside';
 function nearby(a:Resident,b:Resident){return living(a)&&living(b)&&a.inside===b.inside&&distance(a.at,b.at)<=2;}
-function failure(world:World,r:Resident,error:string,failedAction?:Action){const action=failedAction??r.activity?.action??r.plan?.actions[0];if(action?.type==='mvpShelter')emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的共屋避雨安排未完成；不计作已完成的室内短候。`});if(action&&isMvpSeedAction(action))emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的${action.type==='mvpCollectSeed'?'取种':'留种'}未完成：${error}，未扣减或增加物资。`});if(action?.type==='socialAppointment')recordSocialAppointmentFailure(world,r,action,error);settleAgencyAction(r,r.activity?.planId??r.plan?.id??'',error);r.activity=null;r.plan=null;if(!world.rooms){r.inside=null;r.roomAt=null;}r.lastFailure=error;r.decisionDue=world.minute;r.revision++;}
+function failure(world:World,r:Resident,error:string,failedAction?:Action){const action=failedAction??r.activity?.action??r.plan?.actions[0];if(action?.type==='mvpShelter')emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的共屋避雨安排未完成；不计作已完成的室内短候。`});if(action&&isMvpSeedAction(action))emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的${action.type==='mvpCollectSeed'?'取种':'留种'}未完成：${error}，未扣减或增加物资。`});if(action&&isMvpKitchenAction(action))emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的${action.type==='mvpTakeIngredients'?'领取食材':'烹饪'}未完成：${error}。`});if(action?.type==='socialAppointment')recordSocialAppointmentFailure(world,r,action,error);settleAgencyAction(r,r.activity?.planId??r.plan?.id??'',error);r.activity=null;r.plan=null;if(!world.rooms){r.inside=null;r.roomAt=null;}r.lastFailure=error;r.decisionDue=world.minute;r.revision++;}
 function definitionFor(world:World,plan:Plan,action:Action):string {
  const key=action.type==='cook'?'recipe/meal':action.type==='plant'||action.type==='harvest'||action.type==='water'?'crop/turnip':action.type==='build'?`building/${action.kind}`:'action/routine';
  if(key==='action/routine')return plan.definition;
@@ -133,6 +134,8 @@ export function submitPlan(world:World,plan:Plan):{ok:boolean;error?:string} {
  if(plan.actions.some(a=>a.type==='mvpInspect'&&!validSeasonalInspect(a)))return {ok:false,error:'公开观察行动结构无效'};
  if(plan.actions.some(a=>a.type==='mvpPreservation'&&!validPreservationAction(a)))return {ok:false,error:'罐藏行动结构无效'};
  if(plan.actions.some(a=>a.type==='mvpAgriculture'&&!validAgricultureAction(a)))return {ok:false,error:'新农业行动结构或操作无效'};
+ if(plan.actions.some(a=>isMvpKitchenAction(a)&&(!hasMvpKitchen(world)||!validMvpIngredients(a.ingredients)||a.type==='mvpTakeIngredients'&&!world.mvpPantry||a.type==='mvpCookIngredients'&&!mvpCookYield(a.ingredients))))return {ok:false,error:'食材行动结构或数量无效'};
+ if(hasMvpKitchen(world)&&plan.actions.some(a=>a.type==='cook'||a.type==='mvpAgriculture'&&a.operation==='cook'))return {ok:false,error:'灶堂支持自主选配实际食材，请使用自由烹饪行动'};
  const actor=world.residents.find(r=>r.id===plan.actorId);
  if(!actor||!living(actor)||(!actor.canDecide||!actor.canExpress)&&!(plan.actions.length===1&&(expressiveTransportChoice(world,actor,plan.actions[0])||!!careSelfWithdrawal(world,actor,plan.actions[0])||careExpressionWait(world,actor,plan.actions[0]))))return {ok:false,error:'人物当前无法提交新决定'};
  if(plan.actions.some(a=>a.type==='mvpShelter')&&(world.schemaVersion===2||plan.actions.length!==1||!validMvpShelter(plan.actions[0])||!mvpShelterRoom(world,actor)||!personallyFeelsRain(world,actor)))return {ok:false,error:'避雨必须是本人感到雨水后的独立安排'};
@@ -294,6 +297,7 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
  if(a.type==='mvpPreservation')return preservationRoute(world,r,a);
  if(a.type==='mvpAgriculture')return agricultureRoute(world,r,a);
  if(isMvpSeedAction(a)){const error=mvpSeedReason(world,r,a);return error?fail(error):{target:{...mvpSeedPlace(world)!.building.door},duration:a.type==='mvpCollectSeed'?10:30};}
+ if(isMvpKitchenAction(a)){const error=mvpKitchenReason(world,r,a);return error?fail(error):{target:{...mvpKitchenPlace(world,a)!.building.door},duration:a.type==='mvpTakeIngredients'?5:20*mvpCookYield(a.ingredients)};}
  if(a.type==='mvpDrink'){const error=mvpDrinkReason(world,r);return error?fail(error):{target:{...r.at},duration:5};}
  if(a.type==='mvpAgedFruitEat'){
   if(!canRunMvpNativeAgedEat(world,r.id,a))return fail(a.dining?AGED_DINING_INVALID:AGED_EAT_INVALID);
@@ -473,6 +477,7 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
  if(a.type==='mvpPreservation')return completePreservation(world,r,a);
  if(a.type==='mvpAgriculture')return completeAgriculture(world,r,a);
  if(isMvpSeedAction(a))return completeMvpSeed(world,r,a);
+ if(isMvpKitchenAction(a))return completeMvpKitchen(world,r,a);
  if(a.type==='mvpDrink')return completeMvpDrink(world,r);
  if(a.type==='eat'){
   if(a.mvpAtTable){const place=mvpDiningPlace(world,r);if(!place||r.inside!==place.building.id||r.roomAt?.x!==place.at.x||r.roomAt.y!==place.at.y)return '尚未到达本人实际餐位';}
@@ -708,6 +713,7 @@ function processActivity(world:World,r:Resident,minutes:number,actionFailures?:S
  if(activity.action.type==='mvpPreservation'){const problem=preservationReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}activity.mvpPreservationWorked=(activity.mvpPreservationWorked??0)+Math.min(minutes,activity.remaining);}
  if(activity.action.type==='mvpAgriculture'){const problem=agricultureReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}}
  if(isMvpSeedAction(activity.action)){const problem=mvpSeedReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}}
+ if(isMvpKitchenAction(activity.action)){const problem=mvpKitchenReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}}
  endDecisionProtection(world,r,'decision');
  if(activity.action.type==='sleep'){recordPregnancyRest(world,r,minutes);const rules=physiology(world,r);r.energy=Math.min(100,r.energy+minutes*rules.sleepEnergy);if(r.hunger<rules.sleepFedThreshold)r.health=Math.min(100,r.health+minutes*rules.sleepHealth);}
  activity.remaining-=minutes;if(activity.remaining>0)return;
@@ -838,7 +844,7 @@ export function hasTimelySelfRescue(world:World,resident:Resident,choices:Action
   ||a.type==='culture'&&['take','reclaim'].includes(a.operation)
   ||a.type==='outsideAid'&&a.operation==='collect'
   ||a.type==='foreignTrade'&&a.operation==='collect'
-  ||a.type==='production'&&['collectEstate','emergencyEstateRation'].includes(a.operation)||a.type==='accept'||a.type==='cook'
+  ||a.type==='production'&&['collectEstate','emergencyEstateRation'].includes(a.operation)||a.type==='accept'||a.type==='cook'||isMvpKitchenAction(a)&&validMvpIngredients(a.ingredients)
   ||a.type==='industry'&&['shoreRest','harvestFruit','harvestHouse','collectAnimal','fish'].includes(a.operation));
  // Prove the common inventory-only case without cloning/stepping the whole
  // valley for every hungry resident. Any uncertain interaction falls through

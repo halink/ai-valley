@@ -22,6 +22,7 @@ import {personallyFeelsRain,shelterRoomWithinIdleTime,MVP_IDLE_WAIT_MINUTES} fro
 import {preservationPreparation} from './mvp-preservation-policy.js';
 import {adoptMvpPreservation,preservationObservation,validateMvpPreservation} from '../world/mvp-preservation.js';
 import {mvpNutritionBuffer,mvpEdibleQuantity} from './mvp-nutrition-buffer.js';
+import {initializeMvpPantry,mvpCookingIngredientKeys,mvpCookYield,mvpKitchenPlace,validMvpIngredients} from '../world/mvp-pantry.js';
 import {goods} from '../shared/items.js';
 import {adoptMvpAgriculture,agricultureObservation,agricultureReason,plantTarget,canSow} from '../world/mvp-agriculture.js';
 import {CULTIVARS,cultivarKeys,temperatureFactor} from '../shared/mvp-agriculture.js';
@@ -54,7 +55,7 @@ import {canContactSocialTarget} from '../world/social-observation.js';
 import {berryApproachPath,canContactBerry} from '../world/berry-observation.js';
 import {canContactSpring,springApproachPath} from '../world/spring-observation.js';
 import {VALLEY_VERSION} from '../shared/version.js';
-import type {Action,Resident,Snapshot,Tile,Vec,World} from '../shared/types.js';
+import type {Action,Inventory,Resident,Snapshot,Tile,Vec,World} from '../shared/types.js';
 
 export const GODOT_MVP_PORT=3414;
 export const GODOT_MVP_NOTICE='隔离核心循环：本地规则驱动，非真实模型；内存世界，退出后重置';
@@ -66,9 +67,11 @@ export function mvpPhase(r:Resident):MvpPhase {
  if(r.activity.action.type==='mvpShelter'&&r.inside===MVP_HALL&&r.roomAt&&Number.isFinite(r.activity.mvpShelterEnteredAt))return 'sheltering';
  if(r.activity.action.type==='mvpInspect')return 'inspecting';
  if(r.activity.action.type==='mvpPreservation')return r.activity.action.operation==='install'?'installing':'preserving';
+ if(r.activity.action.type==='mvpCookIngredients')return 'cooking';
+ if(r.activity.action.type==='mvpTakeIngredients')return 'gathering';
  return ({cook:'cooking',plant:'planting',water:'watering',harvest:'harvesting',talk:'talking',mvpDrink:'drinking',gather:'gathering',eat:'eating',sleep:'resting',wait:'waiting'} as const)[r.activity.action.type as 'gather'|'eat'|'sleep'|'wait']??'waiting';
 }
-export function createMvpWorld():World {
+export function createMvpWorld(options:{starterPantry?:false}={}):World {
  const world=createWorld(3414);
  const {width,height}=COMPACT_MVP_MAP,tiles:Tile[]=Array(width*height).fill('grass');
  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
@@ -104,6 +107,7 @@ export function createMvpWorld():World {
  layOutMvpGardens(world);
  adoptMvpSeeds(world);
  adoptMvpResources(world,true);
+ if(options.starterPantry!==false)initializeMvpPantry(world);
  for(const r of world.residents)r.knownResources=world.resources.map(s=>s.id);
  return world;
 }
@@ -112,6 +116,8 @@ export function createMvpWorld():World {
 function mvpWaterTrip(w:World,r:Resident):Action|null {
  const missing=Math.max(0,Math.floor(2-(r.inventory.water??0)));
  if(!missing)return null;
+ const stock=w.mvpPantry?.stock.water??0;
+ if(stock>0){const action:Action={type:'mvpTakeIngredients',ingredients:{water:Math.min(missing,stock)}};if(mvpCanStart(w,r,action))return action;}
  const source=w.resources.filter(s=>s.kind==='spring'&&s.amount>=1&&s.floodDamage?.clearedAt!==null&&r.knownResources.includes(s.id))
   .sort((a,b)=>distance(r.at,a.at)-distance(r.at,b.at))
   .find(s=>springApproachPath(w,r.at,s)!==null);
@@ -123,10 +129,42 @@ function mvpPlanDefinition(w:World,action:Action){return action.type==='mvpPrese
 function mvpCanStart(w:World,r:Resident,action:Action):boolean {
  return planStartError(w,{id:'mvp-exchange-preview',actorId:r.id,actorRevision:r.revision,createdAt:w.minute,definition:mvpPlanDefinition(w,action),intention:'本地规则：行动预检',actions:[action]})===null;
 }
+/** The local demo makes a simple bounded selection from actual food, not a
+ * predefined recipe. In model mode the resident supplies its own combination. */
+function ruleIngredientBag(w:World,r:Resident,available:Inventory,goal:number,water=0):Inventory {
+ const food=mvpCookingIngredientKeys.filter(k=>goods[k].food>0&&(available[k]??0)>0);
+ const bag:Inventory={};let nutrition=0,count=0;
+ if(food.length){
+  const offset=(Math.floor(w.minute/60)+r.revision)%food.length;
+  for(let turn=0;count<12&&nutrition<goal;turn++){
+   const item=Array.from({length:food.length},(_,i)=>food[(offset+turn+i)%food.length]).find(k=>(bag[k]??0)<Math.floor(available[k]??0));
+   if(!item)break;
+   bag[item]=(bag[item]??0)+1;nutrition+=goods[item].food;count++;
+  }
+ }
+ const waterTaken=Math.min(12-count,Math.max(0,Math.floor(water)),Math.floor(available.water??0));
+ if(waterTaken>0)bag.water=waterTaken;
+ return bag;
+}
+function freeCookingAction(w:World,r:Resident):Action|null {
+ const available:Inventory={water:Math.max(0,(r.inventory.water??0)-1)};
+ for(const key of mvpCookingIngredientKeys)if(goods[key].food>0)available[key]=mvpEdibleQuantity(w,r,key);
+ const ingredients=ruleIngredientBag(w,r,available,goods.meal.food,1);
+ const action:Action={type:'mvpCookIngredients',ingredients};
+ return mvpCookYield(ingredients)>0&&mvpCanStart(w,r,action)?action:null;
+}
+function pantryFoodAction(w:World,r:Resident,goal:number):Action|null {
+ if(!w.mvpPantry)return null;
+ const ingredients=ruleIngredientBag(w,r,w.mvpPantry.stock,goal,Math.max(0,2-(r.inventory.water??0)));
+ if(!validMvpIngredients(ingredients)||!mvpCookingIngredientKeys.some(k=>goods[k].food>0&&(ingredients[k]??0)>0))return null;
+ const action:Action={type:'mvpTakeIngredients',ingredients};return mvpCanStart(w,r,action)?action:null;
+}
 export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string;idleFallback?:true} {
  // Each recipient chooses independently, using exact received terms and its
  // own supplies. No automatic acceptance, distant stock probe, or free food.
- const wantsFood=(r.inventory.berry??0)<1&&(r.inventory.water??0)>=2;
+ const starterFood=mvpCookingIngredientKeys.some(k=>goods[k].food>0&&(w.mvpPantry?.stock[k]??0)>0);
+ const freeKitchen=!!mvpKitchenPlace(w,{type:'mvpCookIngredients',ingredients:{}});
+ const wantsFood=!starterFood&&(r.inventory.berry??0)<1&&(r.inventory.water??0)>=2;
  const wantsWater=(r.inventory.water??0)<1&&(r.inventory.berry??0)>=2&&r.hunger<35;
  if((wantsFood||wantsWater)&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9){
   const offer=w.offers.find(o=>o.targetId===r.id&&o.status==='open'&&o.expiresAt>w.minute
@@ -143,7 +181,11 @@ export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string
  // hunger can use even that root. Cooking/buffer estimates use fuller goals.
  const reserveRoot=(r.inventory.seed??0)<1&&(r.inventory.turnip??0)>=1&&r.hunger<80;
  const newFood=cultivarKeys.map(c=>CULTIVARS[c]).find(d=>(r.inventory[d.root]??0)>=((r.inventory[d.seed]??0)<1&&r.hunger<80?2:1))?.root;
- const food=(r.inventory.meal??0)>=1?'meal':newFood??((r.inventory.turnip??0)>=(reserveRoot?2:1)?'turnip':(r.inventory.fruit??0)>=1?'fruit':(r.inventory.berry??0)>=1?'berry':'preserve');
+ const pantryFood=freeKitchen?(['driedFish','grain'] as const).find(item=>(r.inventory[item]??0)>=1):undefined;
+ const food=(r.inventory.meal??0)>=1?'meal':newFood??((r.inventory.turnip??0)>=(reserveRoot?2:1)?'turnip':pantryFood??((r.inventory.fruit??0)>=1?'fruit':(r.inventory.berry??0)>=1?'berry':'preserve'));
+ if(freeKitchen&&r.hunger>=35&&r.hunger<80&&r.energy>=40&&(r.inventory.meal??0)<1){
+  const action=freeCookingAction(w,r);if(action)return {action,reason:'本人从已有食材自行搭配，在灶堂实际烹饪，再决定是否进食'};
+ }
  if(food==='berry'||food==='preserve'){
   const aged=selectMvpNativeAgedEat(w,r);
   if(aged)return {action:aged,reason:aged.type==='mvpAgedFruitEat'&&aged.dining?'带着仍未到期的本人随身果实，前往本人的共屋餐位':'无更高优先的本人食物或餐位，留在原处吃仍未到期的随身果实'};
@@ -153,6 +195,7 @@ export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string
  // Immediate needs come before optional stocking: an empty bag must not
  // send a thirsty or exhausted resident on a food-reserve trip.
  if(r.hunger>=35){
+  const pantry=pantryFoodAction(w,r,goods.meal.food*2);if(pantry)return {action:pantry,reason:'前往灶堂按需要领取有限开局食材，之后自行选择如何烹饪和进食'};
   const newRipe=w.plots.find(p=>p.ownerId===r.id&&p.crop?.mvpCrop&&p.crop.growth>=CULTIVARS[p.crop.mvpCrop.cultivar].days);
   if(newRipe?.crop?.mvpCrop){const action:Action={type:'mvpAgriculture',operation:'harvest',cultivar:newRipe.crop.mvpCrop.cultivar,target:plantTarget(w,newRipe)};if(mvpCanStart(w,r,action))return {action,reason:'饥饿且没有口粮，先收获本人已成熟的新根菜'};}
   const ripe=w.plots.find(p=>p.ownerId===r.id&&p.id.startsWith('mvp-garden-')&&p.crop&&!p.crop.mvpCrop&&p.crop.growth>=Number(w.definitions[p.crop.definition]?.data.growthDays));
@@ -163,7 +206,7 @@ export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string
  if((mvpThirst(w,r)??0)>=50-1e-9){
   if((r.inventory.water??0)>=1)return {action:{type:'mvpDrink'},reason:'口渴，选择饮用一份随身清水'};
   const action=mvpWaterTrip(w,r);
-  if(action)return {action,reason:'口渴且没有清水，前往泉水补足两份随身清水储备'};
+  if(action)return {action,reason:`口渴且没有清水，前往${action.type==='mvpTakeIngredients'?'灶堂':'泉水'}补足随身清水储备`};
  }
  if(r.energy<70){
   const action:Action={type:'sleep',minutes:120};
@@ -180,7 +223,7 @@ export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string
   return {action:{type:'wait',minutes:5},reason:'在原处短暂等候对方独立决定，不自动成交'};
  // Offer only one's own surplus, without assuming the other person's needs
  // or consent. Existing offers provide a finite cooldown even when ignored.
- if(r.hunger<35&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9
+ if(!starterFood&&r.hunger<35&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9
   &&((r.inventory.berry??0)>=3&&(r.inventory.water??0)<1||(r.inventory.water??0)>=2&&(r.inventory.berry??0)<1)
   &&!w.offers.some(o=>o.actorId===r.id&&w.minute<o.expiresAt+120)){
   const target=w.residents.find(p=>p.id!==r.id&&p.canExpress&&(!p.activity||p.activity.action.type==='wait')&&canContactSocialTarget(w,r,p));
@@ -192,7 +235,7 @@ export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string
  }
  // Keep the remaining portion; replenish only after the carried supply runs out.
  const waterTrip=(r.inventory.water??0)<1?mvpWaterTrip(w,r):null;
- if(waterTrip)return {action:waterTrip,reason:'当前紧急需求已处理，前往已知泉水补足两份清水储备'};
+ if(waterTrip)return {action:waterTrip,reason:`当前紧急需求已处理，前往${waterTrip.type==='mvpTakeIngredients'?'灶堂':'已知泉水'}补足随身清水储备`};
  const agriculture=chooseAgricultureRule(w,r);if(agriculture)return agriculture;
  // Preserve a route back into planting before cooking away the final root.
  if(r.hunger<35&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9&&(r.inventory.seed??0)<1&&w.mvpSeeds&&!w.mvpAgriculture){
@@ -200,8 +243,12 @@ export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string
   const busy=w.residents.some(p=>p.id!==r.id&&p.activity&&isMvpSeedAction(p.activity.action));
   if(action&&!busy&&mvpCanStart(w,r,action))return {action,reason:action.type==='mvpSaveSeed'?'用自己一份根菜留出两份下轮种子':'到灶堂领取一份有限种子，实际到场扣减种源'};
  }
- // A personal cooked meal uses real roots and water; never reserve scarce drinking water.
- if(r.hunger<35&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9&&mvpEdibleQuantity(w,r,'turnip')>=2&&(r.inventory.meal??0)<1){
+ // Free cooking uses the resident's actual ingredients. Preserve the legacy
+ // recipe only for older specialized worlds that don't expose the new kitchen.
+ if(freeKitchen&&r.hunger<35&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9&&(r.inventory.meal??0)<1){
+  const action=freeCookingAction(w,r);if(action)return {action,reason:'当前需求已处理，选择自有食材到灶堂提前烹饪'};
+ }
+ if(!freeKitchen&&r.hunger<35&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9&&mvpEdibleQuantity(w,r,'turnip')>=2&&(r.inventory.meal??0)<1){
   const kitchenId=hasMvpHamlet(w)?MVP_HALL:r.homeId??undefined;
   if((r.inventory.water??0)<2){const trip=mvpWaterTrip(w,r);if(trip)return {action:trip,reason:'为自己的根菜餐食取水，并保留一份饮水'};}
   else if(!w.residents.some(p=>p.id!==r.id&&(hasMvpHamlet(w)||p.homeId===r.homeId)&&(p.activity?.action.type==='cook'||p.plan?.actions.some(a=>a.type==='cook')))){
@@ -224,6 +271,7 @@ export function chooseMvpAction(w:World,r:Resident):{action:Action;reason:string
  if(r.hunger<35&&r.energy>=70&&(mvpThirst(w,r)??0)<50-1e-9){
   const buffer=mvpNutritionBuffer(w,r);
   if(buffer.deficit>1e-9){
+   const pantry=pantryFoodAction(w,r,Math.min(goods.meal.food*3,buffer.deficit));if(pantry)return {action:pantry,reason:'按本人实际营养缓冲缺口前往灶堂领取有限食材'};
    const sources=w.resources.filter(source=>source.kind==='bush'&&source.amount>=1&&r.knownResources.includes(source.id)).sort((a,b)=>distance(r.at,a.at)-distance(r.at,b.at));
    for(const source of sources){
     const item=mvpResourceItem(w,source),nutrition=goods[item].food;
@@ -262,7 +310,7 @@ function chooseAgricultureRule(w:World,r:Resident):{action:Action;reason:string}
  for(const p of plots)if(p.crop?.mvpCrop&&p.crop.growth>=CULTIVARS[p.crop.mvpCrop.cultivar].days){const out=attempt({type:'mvpAgriculture',operation:'harvest',cultivar:p.crop.mvpCrop.cultivar,target:plantTarget(w,p)},'收获本人已成熟的新根菜，保留有限种源闭环');if(out)return out;}
  const goal=plots.length>0?plots.length+1:0;
  if((r.inventory[d.seed]??0)<goal&&(r.inventory[d.root]??0)>=1){const out=attempt({type:'mvpAgriculture',operation:'saveSeed',cultivar:active},'用本人一根留种，为下一轮每田一份及一份私人备种；不是引擎上限');if(out)return out;}
- for(const c of cultivarKeys){const def=CULTIVARS[c];if(mvpEdibleQuantity(w,r,def.root)>=2&&(r.inventory.meal??0)<1){if((r.inventory.water??0)<2){const a=mvpWaterTrip(w,r);if(a)return {action:a,reason:'烹饪前补足本人用水，并保留饮用水'};}else{const out=attempt({type:'mvpAgriculture',operation:'cook',cultivar:c},'用本人两份同种根菜和一水烹饪餐食');if(out)return out;}}}
+ if(!mvpKitchenPlace(w,{type:'mvpCookIngredients',ingredients:{}}))for(const c of cultivarKeys){const def=CULTIVARS[c];if(mvpEdibleQuantity(w,r,def.root)>=2&&(r.inventory.meal??0)<1){if((r.inventory.water??0)<2){const a=mvpWaterTrip(w,r);if(a)return {action:a,reason:'烹饪前补足本人用水，并保留饮用水'};}else{const out=attempt({type:'mvpAgriculture',operation:'cook',cultivar:c},'用本人两份同种根菜和一水烹饪餐食');if(out)return out;}}}
  const candidates=plots.filter(p=>!p.crop||p.crop.mvpCrop?(!p.crop||temperatureFactor(p.crop.mvpCrop!.cultivar,w.mvpClimate!.current.temperatureDeciC)===0):(w.definitions[p.crop.definition]?.data.seasons as string[]).includes(calendarSeason(w))===false);
  const targets=candidates.map(p=>plantTarget(w,p,!!p.crop));
  if(w.mvpAgriculture.grants[active].stock>0){for(const target of targets){const a:Action={type:'mvpAgriculture',operation:'collectSeed',cultivar:active,target,targets};if(!agricultureReason(w,r,a)){const out=attempt(a,'只领取当前合法田地实际缺口的有限种子，已有种子逐田抵扣');if(out)return out;}}}
@@ -575,7 +623,7 @@ export function createMvpSession(options:{observeSessionWeather?:true;world?:Wor
   ...(sessionWeather?.worldId===world.id&&sessionWeather.worldRevision===world.revision&&sessionWeather.atMinute===world.minute
    ?{valleySpiritSessionWeather:structuredClone(sessionWeather)}:{}),
   roomViews:roomObservation(world),observation:mvpObservation(world,[],[]),relationshipHistory:relationshipObservation(world),movement:completedMovementSnapshot(world),residentMovement:residentMovementSnapshot(world),world:structuredClone(world),serverTime:new Date().toISOString(),version:VALLEY_VERSION,mapRevision:'godot-mvp-map-4',
-  capabilities:{active:['小地图只读观察','本地规则采集/进食/休息闭环','有限面对面规则问候','独立选择的食水交换','同源气候与田地水账','三品种温水生长与实际耕收','本人感知与共屋短时避雨','本人名义两日营养缓冲','真实罐藏与批次到期（鲜食腐坏未模拟）',...(options.persistent?['规则存档与恢复']:[])],pending:['真实模型决策验收','全年冬储充分性','最终绘本素材']},
+  capabilities:{active:['小地图只读观察','本地规则采集/进食/休息闭环','有限面对面规则问候','独立选择的食水交换','同源气候与田地水账','三品种温水生长与实际耕收','本人感知与共屋短时避雨','本人名义两日营养缓冲','真实罐藏与批次到期（鲜食腐坏未模拟）',...(world.mvpPantry?['有限开局食材柜与自主烹饪']:[]),...(options.persistent?['规则存档与恢复']:[])],pending:['真实模型决策验收','全年冬储充分性','最终绘本素材']},
   // Read the published, validated point state. Legacy crop rain is separate;
   // soil water is exact; legacy crops and model decisions do not consume PAW.
   mvp:{driver:'local-rules',notice:options.persistent?'持久规则小山谷：本地规则驱动，非真实模型':GODOT_MVP_NOTICE,ephemeral:!options.persistent,fault,phases:Object.fromEntries(world.residents.map(r=>[r.id,mvpPhase(r)])),decisions:{...decisions},environment:structuredClone(world.mvpClimate!.current),soil:soilObservation(world),agriculture:agricultureObservation(world),preservation:preservationObservation(world),residentWeather:{schemaVersion:1,atMinute:world.minute,resident:Object.fromEntries(world.residents.map(r=>[r.id,seasonalPersonalWeather(world,r)]))},mealObservation:mvpMealObservation(world),nutritionBuffer:world.residents.map(r=>mvpNutritionBuffer(world,r))},

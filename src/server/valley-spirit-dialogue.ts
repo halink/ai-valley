@@ -106,6 +106,7 @@ function actionName(w:World,a:Action):string {
  if(a.type==='talk')return `与${personName(w,a.targetId)}交谈`;
  if(a.type==='mvpAgriculture')return `${agricultureNames[a.operation]??'田间劳动'}（${CULTIVARS[a.cultivar].name}）`;
  if(a.type==='mvpPreservation')return a.operation==='install'?'安装罐藏工位':'制作罐藏食品';
+ if(a.type==='mvpTakeIngredients'||a.type==='mvpCookIngredients')return `${a.type==='mvpTakeIngredients'?'领取食材':'自主烹饪'}（${inventorySummary(a.ingredients,[])}）`;
  return actions[a.type]??'进行其他已记录行动';
 }
 function residentSummary(w:World,r:Resident):string {
@@ -200,6 +201,7 @@ function publicInventoryAnswer(w:World,items:Item[],building?:Building):FactAnsw
   }else if(!building&&w.economy)shelves.push({name:'公共物资总账',inventory:w.economy.treasuryStock});
   // The MVP seed platform is a separate finite authority, not generic food storage.
   if(!building||building.id===MVP_HALL){
+   if(w.mvpPantry)shelves.push({name:'灶堂开局食材柜（有限、不自动补充）',inventory:w.mvpPantry.stock});
    if(w.mvpSeeds)shelves.push({name:'旧公共种源',inventory:{seed:w.mvpSeeds.stock}});
    if(w.mvpAgriculture)shelves.push({name:'三季公共种源',inventory:Object.fromEntries(cultivarKeys.map(k=>[CULTIVARS[k].seed,w.mvpAgriculture!.grants[k].stock]))});
   }
@@ -259,7 +261,7 @@ function understand(w:World,message:string,focus?:Focus):FactAnswer {
  if(weather)return weatherAnswer(w);
  if(clock||/停表|暂停了|世界时间|世界时钟|世界速度|一天.*分钟|推进目标/.test(message))return clockAnswer(w);
  if(event)return eventAnswer(w,!globalScope&&focus?.kind==='resident'?[focus.value]:[]);
- const publicStock=/公共库存|公共物资|仓库|仓储|公仓|公共储备|公共种源|种台|种子库存|公有库存/.test(message);
+ const publicStock=/公共库存|公共物资|仓库|仓储|公仓|公共储备|公共种源|种台|种子库存|公有库存|食材柜|储粮/.test(message)||/灶堂|厨房/.test(message)&&/食材|口粮|存粮|库存|储备/.test(message);
  const quantity=/多少|剩余|还有|有没有|够不够|存量|储量|库存|数量|资源|能采|能取/.test(message);
  if(publicStock||buildingMatches.length===1&&quantity&&items.length)return publicInventoryAnswer(w,items,buildingMatches[0]??(!globalScope&&focus?.kind==='building'?focus.value:undefined));
  if(buildingMatches.length||/建筑|房屋|房子|共屋|公屋|屋内|哪座屋/.test(message)){

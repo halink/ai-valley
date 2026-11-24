@@ -4,7 +4,7 @@ Godot 客户端在浏览器中呈现手绘风格的 3D 山谷。Godot 编辑器�
 
 ## 构建和运行
 
-在仓库根目录准备 Node.js 22.13+、PATH 中的 Godot **4.6.3 stable** 及同版本官方 Web 导出模板：
+在仓库根目录准备 Node.js 22.13+、Godot **4.6.3 stable** 及同版本官方 Web 导出模板。`GODOT_BIN` 可显式指定编辑器可执行文件；未指定时优先项目内安装，其次 PATH：
 
 ```sh
 npm ci
@@ -38,9 +38,12 @@ npm run demo:godot:web
 
 ```sh
 npm run check
+npm run check:godot
 npm run build
 npm run build:godot:web
 ```
+
+`check:godot`、Web 导入和导出均使用同一个版本检查与日志启动器。日志写入 Git 忽略的 `output/godot-logs/`，每次独立记录；禁用 Godot 默认桌面日志轮转，直接检查也不会尝试写系统用户日志目录。素材采用串行增量导入，保留有效 `.godot` 缓存，避免 4.6.3 多线程字体导入崩溃。无需修改系统权限或禁用 TLS 验证。
 
 自动化测试与专属测试运行器已按要求删除，运行、验收和安全保护脚本保留；CI 仅做后台编译。Web 导出与实际浏览器操作分开记录，不把构建成功当成已可玩。
 

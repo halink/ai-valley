@@ -791,6 +791,7 @@ func _update_hud() -> void:
 		var layout: Dictionary = valley.room_layouts.get(id, {})
 		if layout.get("style") == "hall":
 			kind = "四人共用 · 做饭与用餐"
+			if world.has("mvpPantry"): kind = "做饭与用餐 · " + (Snapshot.pantry_summary(world) if connected else "食材余量已过期")
 		elif layout.get("style") in ["grower", "craft", "family"]:
 			var names := PackedStringArray()
 			for resident in building.get("residents", []):
@@ -834,7 +835,12 @@ func _update_resident_card() -> void:
 		if person.get("plan") is Dictionary: details += Snapshot.plan_summary(person) + "\n"
 		details += PreservationObservation.details(preservation_observation, str(person.id)) + "\n\n"
 		if world.get("mode") == "validation":
-			details += MealObservation.details(meal_observation, str(person.id), world.get("minute")) + "\n\n"
+			# The older evidence view describes only a seasonal root-crop recipe.
+			# Free cooking completion is recorded as a real production event.
+			if world.has("mvpPantry") or not world.has("mvpClimate"):
+				details += "领取与烹饪结果见山居手记。\n\n"
+			else:
+				details += MealObservation.details(meal_observation, str(person.id), world.get("minute")) + "\n\n"
 		details += Snapshot.memory_summary(person)
 	var home_id := str(person.get("homeId", ""))
 	var residence := _building_name(_building(home_id)) if connected and valley.room_layouts.has(home_id) else ""
@@ -854,7 +860,9 @@ func _update_place_card() -> void:
 		hud.show_room("", "")
 	else:
 		var caption := "%s 人在室内" % _occupants(valley.room_id)
-		if valley.room_id == "mvp-home": caption += " · " + ("三季公共种源" if world.get("mvpClimate", {}).get("schemaVersion") == 3 else SeedObservation.stock_label(world))
+		if valley.room_id == "mvp-home":
+			caption += " · " + ("三季公共种源" if world.get("mvpClimate", {}).get("schemaVersion") == 3 else SeedObservation.stock_label(world))
+			if world.has("mvpPantry"): caption += " · " + (Snapshot.pantry_summary(world) if connected else "食材余量已过期")
 		hud.show_room(_building_name(room), caption)
 	if connected and not selected_resource.is_empty():
 		var resource := _resource(selected_resource)
@@ -872,6 +880,8 @@ func _update_place_card() -> void:
 		return
 	var can_enter: bool = valley.room_layouts.has(selected_building)
 	var note := "%s 人在室内" % _occupants(selected_building) if can_enter else "室内暂不可观察"
+	if selected_building == "mvp-home" and world.has("mvpPantry"):
+		note += "\n储备食材（余量）\n" + Snapshot.pantry_stock_lines(world) + "\n居民到柜领用，自行搭配烹饪。"
 	if selected_building == "mvp-home": note += "\n" + (AgricultureObservation.seeds(agriculture_observation) if world.get("mvpClimate", {}).get("schemaVersion") == 3 else SeedObservation.details(world))
 	if selected_building == "mvp-home": note += "\n" + PreservationObservation.station(preservation_observation)
 	hud.show_place(selected_building, _building_name(building), note, can_enter)

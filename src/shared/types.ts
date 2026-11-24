@@ -27,6 +27,7 @@ type DomainAction = import('./mvp-seasonal.js').SeasonalInspectAction
  | {type:'mvpAgedFruitEat';effectId:string;dining?:{buildingId:string;key:string;seat:Vec}}
  | import('./mvp-preservation.js').PreservationAction
  | import('./mvp-seeds.js').MvpSeedAction
+ | import('../world/mvp-pantry.js').MvpKitchenAction
  | import('./mvp-agriculture.js').AgricultureAction
  | import('./social-appointments.js').SocialAppointmentAction
  | import('./food-source-sharing.js').ShareFoodSourceAction
@@ -133,6 +134,7 @@ export interface ModelAdmissionCancellation {actorId:string;model:string;request
 export interface ModelMetrics {selfHostedCooldowns?:Record<string,{observedAt:number;blockedUntil:number;limitCount:number}>;admissionCancellation?:ModelAdmissionCancellation;regionalDecisions?:number;localDecisions?:number;requests:number;successes:number;failures:number;inputTokens:number;outputTokens:number;lastLatencyMs:number;unmeteredFailures?:number;lastError:string|null;inFlight:string[];/** Durable world-local account intent, not a resident/decision identifier. */valleySpiritInFlight?:{requestNumber:number;model:string};/** Subset of aggregate account metrics, not an independent request budget. */valleySpiritUsage?:{requests:number;successes:number;failures:number;inputTokens:number;outputTokens:number};/** Successful spirit replies without complete reported usage. */valleySpiritUnmetered?:number;model:string;configured:boolean;lastAttemptModel?:string;usageWindow?:Record<string,ModelCharge[]>;routing?:{primary:string;primaryConfigured:boolean;backup:string;backupConfigured:boolean};}
 export interface World {formalBerryFixtureAnchor?:{version:1;count:number;digest:string};formalRainProvenance?:import('../world/formal-rain-provenance.js').FormalRainProvenance;mvpSeasonalModelVersion?:1;mvpPreservation?:import('./mvp-preservation.js').MvpPreservation;mvpAgriculture?:import('./mvp-agriculture.js').MvpAgriculture;mvpSoil?:import('./mvp-soil.js').MvpSoilState;mvpClimate?:import('./mvp-climate.js').MvpClimateState;/** Disposable hypothesis, never a persistent live world. */simulationOnly?:{version:1};mvpResources?:import('./mvp-resources.js').MvpResources;mvpSeeds?:import('./mvp-seeds.js').MvpSeeds;mvpRooms?:{version:1;adoptedAt:number};mvpDrinking?:import('./mvp-drinking.js').MvpDrinking;ferries?:import('./ferry.js').FerryState;buildingMigrations?:import('./building-migration.js').BuildingUpgrade[];regions?:Array<{id:string;name:string;openedAt:number;width:number;height:number;access:Vec;sourceIds:string[];fishKeys:string[]}>;
  pregnancyPreparation?:import('./pregnancy-preparation.js').PregnancyPreparationState;
+ mvpPantry?:import('../world/mvp-pantry.js').MvpPantry;
  valleySpiritGuard?:{enabled:boolean;lastCheckedAt?:number};
  valleySpiritClockPaused?:true;
  valleySpiritAdvance?:{until:number;pauseAtEnd:boolean};
@@ -185,6 +187,7 @@ export interface DecisionContext {
  mvpSingleStep?:true;
  mvpSeasonal?:import('./mvp-seasonal.js').SeasonalPersonalContext;
  mvpSeeds?:{buildingId:string;stock:number|null;claimed:number;saved:number};
+ mvpKitchen?:{buildingId:string;pantry?:{ingredients:Item[];stock:Inventory|null}};
  mvpDrinking?:{thirst:number;canDrink:boolean};
  mvpInterpretations?:FormalOpportunity[];
  relationshipMemories?:import('./relationship-memory.js').RelationshipMemories;

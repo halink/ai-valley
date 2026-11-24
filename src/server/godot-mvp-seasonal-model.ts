@@ -868,7 +868,7 @@ export async function startOfflineSeasonalModel(options:{mode:'offline-seasonal'
    modelWorld(w);
   }else{
    // Generate a legitimate native seed; pin only its new exact world ID.
-   const initial=createMvpWorld();
+   const initial=createMvpWorld({starterPantry:false});
    if(canonical)initial.id=canonical.worldId;
    w=createMvpSession({world:initial}).world;
    if(weatherPin&&weatherPin.hourMinute!==(Math.floor(w.minute/60)+1)*60)throw Error('seasonal_private_weather_first_hour_pin');

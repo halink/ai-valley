@@ -112,7 +112,7 @@ export function prepareOrdinaryRulesWorldStorage(world:World){
  * The compile-visible callback is trusted native WorldStore wiring only; the
  * public host adapter does not expose it. */
 export function prepareOwnedOrdinaryFreshGenesis(boot:OrdinaryFreshGenesisBoot){
- const world=createMvpWorld();
+ const world=createMvpWorld({starterPantry:false});
  assertMvpWorld(world);prepareOrdinaryRulesWorldStorage(world);assertMvpClimateWorld(world);
  const nativeBodyDigest=hash(JSON.stringify(world));
  if(!exact(boot,['database','environment','generation','policyDigest','epochFloor','clock','reservationRootSpki'])||

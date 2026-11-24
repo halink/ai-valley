@@ -16,7 +16,7 @@ S1 conversation, S2 weather/resource interventions and S3 expanded domain tools 
 
 ## Local developer demo
 
-Building requires Node.js **22.13+**, Godot **4.6.3 stable** on PATH and matching official Web export templates.
+Building requires Node.js **22.13+**, Godot **4.6.3 stable**, and matching official Web export templates. The launcher checks `GODOT_BIN` (an editor executable), a project-local 4.6.3 installation, then `godot` on PATH, and verifies the actual version.
 
 ```sh
 npm ci

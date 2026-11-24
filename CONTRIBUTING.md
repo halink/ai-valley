@@ -8,11 +8,12 @@ Godot 3D 浏览器版，手绘风格，小世界先行。不交付原生桌面�
 
 ## 开发环境与入口
 
-需要 Node.js 22.13+、Godot 4.6.3 stable 和版本匹配的官方 Web 导出模板。使用锁定依赖：
+需要 Node.js 22.13+、Godot 4.6.3 stable 和版本匹配的官方 Web 导出模板。可用 `GODOT_BIN` 指定编辑器可执行文件，默认查找项目内 4.6.3 或 PATH。使用锁定依赖：
 
 ```sh
 npm ci
 npm run check
+npm run check:godot
 npm run build:godot:web
 npm run demo:godot:web
 ```
@@ -25,9 +26,12 @@ npm run demo:godot:web
 
 ```sh
 npm run check
+npm run check:godot
 npm run build
 npm run build:godot:web
 ```
+
+Godot 脚本检查与导出使用独立的项目内日志；通过标准增量扫描串行导入需要更新的素材，不清理有效 `.godot` 缓存。真实脚本、导入、导出异常或引擎崩溃必须失败，不能以旧构建冒充成功。
 
 按项目所有者要求，现有自动化测试源码、测试夹具、专属测试运行器及 CI 测试任务已删除，运行、验收和安全保护脚本及其依赖保留，不属于本次删除范围。不再提供 `test` 或 `test:godot` 命令。CI 的 `verify` 仅检查 TypeScript 编译，不代表功能或真实模型验收通过。
 
