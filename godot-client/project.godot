@@ -1,0 +1,23 @@
+; Browser-first read-only observer. World authority remains the TypeScript service.
+config_version=5
+[application]
+config/name="AI Valley · Godot M1"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=800
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+[debug]
+; Direct local runs must not rotate logs in macOS user:// when unavailable.
+; The build/check launcher supplies a separate writable --log-file instead.
+file_logging/enable_file_logging=false
+file_logging/enable_file_logging.pc=false
+[editor]
+; Godot 4.6.3 can crash while importing dynamic fonts concurrently.
+import/use_multiple_threads=false
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.956, 0.925, 0.851, 1)

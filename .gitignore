@@ -1,4 +1,4 @@
-/node_modules/
+node_modules/
 /build/
 /dist/
 /runtime/
@@ -7,6 +7,7 @@
 .playwright-cli/
 /playwright-report/
 /test-results/
+/coverage/
 
 .env
 .env.*
@@ -29,3 +30,12 @@ secrets/
 /scripts/ai-valley.caddy
 /scripts/prepare-probe.ts
 /scripts/verify-palette.py
+
+# Godot generated cache and exports (source scenes/scripts remain tracked)
+godot-client/.godot/
+godot-client/export/
+.agents/skills/
+
+# Independent ValleySpirit objective records are private runtime persistence.
+*.valley-spirit.json
+*.valley-spirit.json.*.tmp

@@ -3,15 +3,17 @@ import type {Inventory,Item,Resident,Vec} from './types.js';
 export type ForeignSide='import'|'export';
 export type ForeignRecipe='drawWater'|'gatherWood'|'quarryStone'|'saveSeed'|'cook'|'growRoots'|'fiber'|'fodder'|'feedLivestock'|'waterLivestock';
 export interface ForeignAction {
- type:'foreignTrade';animalId?:string;
- operation:'post'|'propose'|'accept'|'reject'|'cancelOffer'|'dispatch'|'collect'|'cancelShipment'|'produce'|'wait';
+ type:'foreignTrade';animalId?:string;letterId?:string;tripId?:string;
+ /** A freshly voted mandate, bound by the offered choice. */
+ reserveId?:string;
+ operation:import('./foreign-water-mail.js').WaterMailOperation|'offerHandoff'|'post'|'propose'|'accept'|'reject'|'cancelOffer'|'dispatch'|'collect'|'cancelShipment'|'splitShipment'|'produce'|'wait';
  merchantId?:string;offerId?:string;shipmentId?:string;
  side?:ForeignSide;item?:Item;quantity?:number;price?:number;
  minutes?:number;recipe?:ForeignRecipe;
  /** Quote authority is bound by the menu, never supplied or changed by model text. */
  quotedPrice?:number;maximumLevyBasisPoints?:number;
  /** Named existing doorstep or completed public dock; frozen by the offered choice. */
- deliveryId?:string;
+ deliveryId?:string;splitAllowed?:true;
 }
 export type ForeignTradeAction=ForeignAction;
 export interface ForeignMerchant {
@@ -20,6 +22,7 @@ export interface ForeignMerchant {
  work:{animalId?:string;recipe:ForeignRecipe;quantity:number;finishesAt:number;output:Inventory}|null;
 }
 export interface ForeignOffer {
+ publicReserveId?:string;splitAllowed?:true;
  stationAt?:Vec;deliveryId?:string;
  id:string;merchantId:string;residentId:string|null;initiatedBy:'merchant'|'resident';
  side:ForeignSide;item:Item;quantity:number;remaining:number;price:number;
@@ -30,7 +33,14 @@ export interface ForeignOffer {
  escrowAccount:string|null;stock:number;
  taxPolicyId:string|null;taxRate:number;
 }
+export interface PublicCargoHandoff {fromId:string;toId:string;offeredAt:number|null;acceptedAt:number|null;withdrawnAt?:number;}
 export interface ForeignShipment {
+ publicReserveId?:string;
+ splitAllowed?:true;
+ split?:{rootId:string;otherId:string;total:number;at:number;eventId:string};
+ publicHandoff?:PublicCargoHandoff;priorPublicHandoffs?:PublicCargoHandoff[];
+ /** Goods stay in the public shipment container, never the handler inventory. */
+ publicCarrier?:{at:Vec;inside:string|null;roomAt:Vec|null;sealed:boolean};
  stationAt?:Vec;deliveryId?:string;
  route?:CargoRoute;
  id:string;offerId:string;merchantId:string;residentId:string;side:ForeignSide;
@@ -44,6 +54,7 @@ export interface ForeignShipment {
 }
 export interface CargoRoute {at:Vec|null;phase:'localIn'|'localOut'|'regionalIn'|'regionalOut'|'done';updatedAt:number;dueAt:number;progress:number;}
 export interface ForeignTradeState {
+ waterLetters?:import('./foreign-water-mail.js').WaterLetter[];
  merchants:ForeignMerchant[];offers:ForeignOffer[];shipments:ForeignShipment[];
  station:Vec;knownStationIds:string[];nextSerial:number;lastMinute:number;
  openingCoins:number;

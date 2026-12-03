@@ -10,7 +10,8 @@ export class ModelBudget {
   this.prune(now);
  }
 
- reserve(now:number,input:number,output:number):ModelCharge|null{
+ reserve(now:number,input:number,output:number,headroom:{requests?:number;tokens?:number}={}):ModelCharge|null{
+  if([headroom.requests??0,headroom.tokens??0].some(n=>!Number.isSafeInteger(n)||n<0))throw Error('model_budget_invalid_headroom');
   this.prune(now);
   const start=now-WINDOW;
   let requests=0,tokens=0;
@@ -19,7 +20,7 @@ export class ModelBudget {
    if(charge.startedAt>start||charge.finishedAt===undefined)tokens+=charge.input;
    if(charge.finishedAt===undefined||charge.finishedAt>start)tokens+=charge.output;
   }
-  if(this.rpm!==null&&requests>=this.rpm||this.tpm!==null&&tokens+input+output>this.tpm)return null;
+  if(this.rpm!==null&&requests+1+(headroom.requests??0)>this.rpm||this.tpm!==null&&tokens+input+output+(headroom.tokens??0)>this.tpm)return null;
   const charge={startedAt:now,input,output};
   this.charges.push(charge);
   return charge;
@@ -30,6 +31,16 @@ export class ModelBudget {
   // A missing usage report keeps the conservative reservation.
   if(usage?.inputTokens&&Number.isSafeInteger(usage.inputTokens)&&usage.inputTokens>0)charge.input=usage.inputTokens;
   if(usage?.outputTokens&&Number.isSafeInteger(usage.outputTokens)&&usage.outputTokens>0)charge.output=usage.outputTokens;
+ }
+
+ /** Caller must prove the model has never been invoked for this exact current
+  * reservation. Stage the durable snapshot first; a failed persistence must
+  * not refund the in-memory budget. Restored lookalikes are not capabilities. */
+ prepareUnsentCancellation(charge:ModelCharge){
+  const check=()=>{if(charge.finishedAt!==undefined||!this.charges.includes(charge))throw new Error('model_budget_reservation_not_pending');};
+  check();
+  return {snapshot:this.charges.filter(c=>c!==charge).map(c=>({...c})),
+   committed:()=>{check();this.charges=this.charges.filter(c=>c!==charge);}};
  }
 
  snapshot():ModelCharge[]{return this.charges.map(charge=>({...charge}));}

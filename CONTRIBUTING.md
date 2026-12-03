@@ -1,18 +1,14 @@
-# 参与开发 / Contributing
+# Contributing
 
-待实现设计的交付顺序、依赖和验收条件见[《栖谷》实施批次](docs/implementation/roadmap.md)。
-
-使用 Node.js 22 安装锁定依赖。规则测试和静止开局预览无需外部模型密钥。
+Use the [README](README.md) to run the game. Simulation rules live in `src/world/`, shared contracts in `src/shared/`, HTTP and persistence in `src/server/`, and the observer client in `godot-client/`.
 
 ```sh
 npm ci
 npm run build
-npm test
+npm run atlas -- --check
+npm run check:godot
 ```
 
-- 提交问题时写清版本、预期、复现步骤和观察到的状态。分享前移除密钥、真实服务器地址、存档和私人运行日志。
-- 修改模拟时说明谁可以采取行动、在什么地点执行、花费什么，以及如何处理旧存档和中途失败。尽可能通过居民实际行动和公开观察入口验证。
-- 修改地图或界面时检查桌面和手机尺寸，提供自建测试世界中的截图。添加素材或依赖时说明来源和许可证。
-- 如需报告可能泄露凭据或改变世界状态的漏洞，请使用代码托管平台的私密报告渠道。
+Run `npm run build:godot:web` and open a local rules world for client changes. Verify save changes with a fresh world and an isolated copy of a compatible save. Preserve resident autonomy and server authority.
 
-运行 `node scripts/acceptance-long-run.mjs 3` 可在构建后验证隔离世界的多年生命周期。脚本使用本机内存中的测试数据库。
+Describe the change, reproduction steps, and checks in the pull request. Use English for documentation and preserve literal in-game labels in code spans when needed. Keep credentials, private endpoints, real saves, logs, and temporary test files out of contributions. See [operations](docs/operations.md) for source releases and [Security](SECURITY.md) for private reports.

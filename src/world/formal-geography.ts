@@ -1,3 +1,4 @@
+import {riverAxis,riverHalfWidth} from './watershed.js';
 import type {BuildingKind, Resource, Tile, Vec, World} from '../shared/types.js';
 import {FORMAL_HEIGHT as height, FORMAL_WIDTH as width} from '../shared/formal-regions.js';
 
@@ -30,8 +31,8 @@ function terrain() {
   const north = Array.from({length:width},(_,x)=>12+7*Math.sin(x/21)+4*Math.cos(x/11));
   const coast = Array.from({length:width},(_,x)=>413+12*Math.cos((x-540)/36)-5*Math.sin(x/11));
   for(let y=0;y<height;y++) {
-    const river = 438 + 12*Math.sin((y-111)/33) + 9*Math.cos(y/19) + Math.max(0,160-y)*.53;
-    const riverWidth = 4.7 + Math.max(0,y-325)*.14;
+    const river = riverAxis(y);
+    const riverWidth = riverHalfWidth(y);
     const grid = y*width;
     const brook = 128+33*Math.sin(y/67);
     const lakeY = square((y-66)/39);
@@ -268,4 +269,16 @@ export function createFrontierGeography(seed:number):Geography & {pasture:Vec[];
 
   return {map:{width,height,tiles,name:'溪岚谷',entrance:gate,settlement:{...frontierSettlement}},
     homeSites,civicSites,buildSites,plots,graveSites,resources,pasture,fishingShore,wellId:well.id};
+}
+
+/** Terrain and finite wild stocks for a linked older valley. No founding-household sites are installed. */
+export function createUnsettledBasin(seed:number) {
+  const tiles=terrain(),resources:Resource[]=[],used=new Set<number>();
+  naturalStocks(seed,(kind,x,y)=>{
+    const i=index(x,y);
+    if(!inside(x,y)||tiles[i]!=='grass'||used.has(i))return;
+    used.add(i);
+    resources.push(stock(kind,x,y));
+  });
+  return {width,height,tiles,resources};
 }

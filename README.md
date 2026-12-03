@@ -1,50 +1,25 @@
-# 栖谷 / AI Valley
+# AI Valley
 
-[English](README.en.md)
+A 3D settlement simulation where nine residents build a life among the Suzhou-inspired courtyards and waterways of Xilan Valley.
 
-栖谷是一座只供观察的 AI 小镇。九位居民在同一片山谷里谋生、照顾家人、交易、设计和建设。模型为每个人作出选择，引擎核验位置、时间、材料、产权和当事人的同意。观察者可以跟随居民、进入房间，或打开年表回看世界如何变化。
+![Gameplay screenshot of Xilan Valley's connected courtyard, covered walkways, and riverside settlement](screenshot.png)
 
-- **同一个世界**。河里的鱼群、田地、牲畜和野生动物共享水域与资源。居民可以捕鱼、放牧、制堆肥、修缮和改良土地。
-- **自主生活**。居民可以结识彼此、建立家庭、经营商铺、安排工作、议事和开展工程。来访、迁居、成长与死亡写入世界记录。
-- **从图纸到实物**。居民可以自拟工具和建筑，在实际场所制作、发布和学习图纸，或用真实材料分阶段建设。
-- **只读观察**。浏览器可以查看人物和动物档案、关系、历史与建造进度。服务在没有观众时也会运行。
+Follow residents, read their journals, and see relationships change as they make their own decisions. Ask the Valley Spirit about the world or, with permission, change its weather and supplies.
 
-## 快速开始
+## Play locally
 
-需要 Node.js **22.13 或更新版本**。本地开发与测试以 Node 22 为基准。
+Install Node.js 22.13+ and [Godot 4.6.3 with its Web export templates](https://godotengine.org/download/archive/4.6.3-stable/). Set `GODOT_BIN` if the editor is outside `PATH`.
 
 ```sh
 npm ci
-npm run build
-npm start
+npm run build:godot:web
+npm run dev:frontier
 ```
 
-打开 [本机观察页](http://127.0.0.1:3412/ai-town/)。无需密钥即可查看静止开局。第一次启动时会在 `runtime/formal.sqlite` 建立独立存档。
+Open [the game](http://127.0.0.1:3418/) in a desktop browser with WebGL 2. The local rules need no model account. New worlds are saved to `runtime/frontier-garden/world.sqlite`. For a four-resident in-memory demo, run `npm run demo:godot:web` and open [the demo](http://127.0.0.1:3414/).
 
-要让居民自行行动，复制环境文件并填写至少一个支持的模型密钥。
+Use the bottom bar to find residents and places, read journals, and inspect relationships. The atlas is in settings. Use WASD to pan and the mouse wheel to zoom. The in-game interface is in Chinese.
 
-```sh
-cp .env.example .env
-node --env-file=.env build/server/main.js
-```
+[Contributing](CONTRIBUTING.md) · [Operations and source releases](docs/operations.md) · [Security](SECURITY.md)
 
-默认每 20 分钟经过一个游戏日。模型、环境变量、存档和自托管方式见[运行与配置](docs/configuration.md)。
-
-## 游戏设计
-
-开局、生态、世代、经济、建设和观察方式见[栖谷游戏设计](docs/design/README.md)。
-
-## 开发
-
-```sh
-npm run check
-npm test
-```
-
-需要前端热更新时，在两个终端分别运行 `npm run dev` 和 `npm run dev:web`，然后打开 [开发预览](http://127.0.0.1:5173/ai-town/)。开发代理默认转发到后端端口 3412。构建、测试和本地预览不需要调用外部模型。
-
-[贡献指南](CONTRIBUTING.md) · [架构概览](docs/architecture.md) · [术语表](CONTEXT.md)
-
-## 许可与素材
-
-项目原创源码与文档采用 [MIT 许可证](LICENSE)。浏览器依赖的版权与许可声明见[第三方声明](public/THIRD_PARTY_NOTICES.txt)，画面参考与素材边界见[素材来源](docs/art.md)。
+Code and original game assets use the [MIT License](LICENSE). Bundled [fonts](godot-client/art/fonts/README.md) use the SIL Open Font License.

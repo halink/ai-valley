@@ -1,3 +1,11 @@
+import {publicFreightLabel} from './public-freight.js';
+import {advanceReviews,completeReview,paymentTicket,recordPublicPayment,reviewReason} from './public-payment-review.js';
+import {rackMeasureError,authorizeRack} from './rack-installation.js';
+import {authorizeFestival,sponsorMeasureError,sponsorLabel} from './festival-sponsor.js';
+import {publicCargoDeliveryReason,completePublicCargoDelivery} from './public-food-procurement.js';
+import {authorizeFoodReserve,reserveMeasureError,reserveDeliveryReason,completeReserveDelivery,advanceFoodReserves} from './public-food-reserves.js';
+import {isReserveShopAction} from '../shared/reserve-shop-supply.js';
+import {advanceReserveShopSupply,completeReserveShopSupply,reserveShopSupplyReason,reserveShopSupplyTarget} from './reserve-shop-supply.js';
 import {hasReceipt} from './receipts.js';
 import {fixtureMeasureError,authorizeFixtureRemoval} from './fixture-removal.js';
 import {authorizeLongCare} from './long-care.js';
@@ -5,6 +13,7 @@ import {authorizePension,supportEligible} from './support.js';
 import {coLocated} from './proximity.js';
 import {foodTransaction} from './food.js';
 import {authorizeEducation,subjects} from './education.js';
+import {itemLabels} from '../shared/items.js';
 import type {Building,Inventory,Item,Resident,Vec,World} from '../shared/types.js';
 import type {CivicAction,CivicBudget,CivicMeasure,CivicProposal} from '../shared/civic.js';
 import type {PublicShift} from '../shared/public-duties.js';
@@ -18,22 +27,30 @@ import {constructionNames} from './construction-sites.js';
 const prices:Inventory={turnip:2,meal:4,water:1,wood:2,stone:2};
 const integer=(n:number,min:number,max:number)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const capable=(w:World,r:Resident)=>r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress&&ageYears(r.bornAt,w.minute)>=18;
-const citizen=(w:World,r:Resident)=>capable(w,r)&&r.residency==='resident';
+// Incapacity does not erase representation; the proposal keeps its original unique roll.
+const elector=(w:World,r:Resident)=>r.status==='alive'&&r.residency==='resident'&&ageYears(r.bornAt,w.minute)>=18;
+const citizen=(w:World,r:Resident)=>elector(w,r)&&capable(w,r);
+export const MIN_CIVIC_ELECTORATE=3;
 const board=(w:World,id:string)=>w.buildings.find(b=>b.id===id&&b.ownerId==='commons'&&b.condition>=0);
 const local=(r:Resident,b:Building)=>distance(r.at,b.door)<=8&&(r.inside===null||r.inside===b.id);
 const has=(bag:Inventory,cost:Inventory)=>Object.entries(cost).every(([i,n])=>(bag[i as Item]??0)>=n!);
 const change=(bag:Inventory,cost:Inventory,sign:number)=>{for(const [i,n]of Object.entries(cost))bag[i as Item]=(bag[i as Item]??0)+sign*n!;};
 const itemNames:Record<string,string>={turnip:'芜菁',meal:'餐食',water:'清水',wood:'木材',stone:'石料'};
-function tell(w:World,place:Building,text:string,actors:string[]=[]){emitEvent(w,{kind:'trade',actors,place:{...place.door},text});}
+function tell(w:World,place:Building,text:string,actors:string[]=[]){return emitEvent(w,{kind:'trade',actors,place:{...place.door},text});}
 
 export function initializeCivic(w:World):void {
  if(w.mode!=='formal')return;
  initializeEconomy(w);
  w.civic??={proposals:[],budgets:[],stores:{},salesTax:null,nextSerial:1,totals:{donations:0,wages:0,procurement:0,repairs:0}};
+ w.civic.reserves??=[];
 }
 function quotePrices(m:Extract<CivicMeasure,{kind:'service'|'repair'}>):Inventory {const source={...prices,...m.prices};return m.kind==='repair'?{wood:source.wood,stone:source.stone}:{turnip:source.turnip,meal:source.meal,water:source.water};}
 function priceLabel(m:Extract<CivicMeasure,{kind:'service'|'repair'}>){return Object.entries(quotePrices(m)).map(([item,n])=>`${itemNames[item]}每份${n}钱`).join('、');}
 export function measureLabel(w:World,m:CivicMeasure):string {
+ if(m.kind==='reserveCredit')return reserveCreditLabel(w,m);
+ if(m.kind==='festivalSponsor')return sponsorLabel(w,m);
+ if(m.kind==='foodReserve')return `${m.foreignProcurement?`另授权${w.residents.find(r=>r.id===m.foreignProcurement!.handlerId)?.name??'原经办人'}向${w.foreignTrade?.merchants.find(x=>x.id===m.foreignProcurement!.merchantId)?.name??'原商人'}以同一单价协商镇外采购（含既有陆运；${m.foreignProcurement.water?publicFreightLabel(w,m.foreignProcurement.water):'只授权原陆运'}；税额也占总预算），对方另行接受，公共货单另行携至原共屋，携运期间须先交付再离谷，不能变私产；未成交到期或经办失能/死亡退运后退款，已购货到期后仅可送原公共库，死亡原位保全。${m.foreignProcurement.alternateId?'另列候补'+(w.residents.find(r=>r.id===m.foreignProcurement!.alternateId)?.name??'原列名人')+'，须本人在原共屋接受后才能经办后续批次或亲自接收留在驿站的已购公粮。':''}` :''}${w.buildings.find(b=>b.id===m.buildingId)?.name??'原共屋'}的可食储备：${itemLabels[m.item]}累计入库至多${m.quantity}份，采购每份${m.unitPrice}钱、总额${m.suppliesBudget}钱；有能力的6岁以上居民和访客亲自领取，跨共屋与开拓口粮合计滚动24小时最多${m.dailyNutrition}营养；授权${m.durationDays}日，到期余款退回、剩余现物原址转回普通公共库存。可另行到场启用未承诺公粮，不动种粮、服务专用款或原预留物资`;
+ if(m.kind==='installRack')return `允许${w.residents.find(p=>p.id===m.ownerId)?.name??'原物主'}将自己的原架按「${w.designs?.records.find(d=>d.id===m.designId)?.name??'未记载'}」图安装在共屋外墙。使用本人2木板、2纤维和45分钟劳动，学过新版者可带自有鱼试用；物主可在空闲时拆下，回收原架、1木板及1纤维。`;
  if(m.kind==='fixtureRemoval')return `拆卸${w.buildings.find(b=>b.id===m.buildingId)?.name??'原公共场所'}的具体设备${m.stationId}，授权${m.durationDays}日，总工资上限${m.wage}钱，按实际工时分次支付，回收物留原公共库存；有效服务承诺须先处理`;
  if(m.kind==='salesTax')return `货币买卖向买方加收 ${m.basisPoints/100}% 公共销售税，施行 ${m.durationDays} 日`;
  if(m.kind==='careSupport'){const c=w.longCare?.agreements.find(c=>c.id===m.agreementId);return c?`为${w.residents.find(r=>r.id===c.beneficiaryId)?.name}的具体托育或长期照护预存${m.amount}钱，照护者${w.residents.find(r=>r.id===c.providerId)?.name}，每日${c.visitsPerDay}次、每次${c.fee}钱，从约定日起持续${m.durationDays}日，仍须各方另行同意，未完成服务不付薪`:'原具体照护议案';}
@@ -41,14 +58,18 @@ export function measureLabel(w:World,m:CivicMeasure):string {
  if(m.kind==='education'){const l=w.education?.lessons.find(l=>l.id===m.lessonId);return l?`为${w.residents.find(r=>r.id===l.teacherId)?.name}的${subjects[l.subject]}课堂预留${m.amount}钱助学金，完整学费每人${l.fee}钱，最多${l.capacity}席，授权${m.durationDays}日，未发生教学不付薪`:'原教学议案';}
  if(m.kind==='construction'){
   const p=w.construction?.projects.find(p=>p.id===m.projectId);
-  return p?`${p.name}公共建设：地点(${p.at.x},${p.at.y})，${p.width}×${p.height}格，${p.mode==='conversion'?'原建筑改为'+constructionNames[p.kind]:p.mode==='expansion'?'扩建原房屋':'新建'+constructionNames[p.kind]}，时薪${p.wagePerHour}钱、木石采购价${p.prices.wood}/${p.prices.stone}钱，授权提议人管理${m.durationDays}日，金库拨款${m.amount}钱`:'原公共建设工程';
+  return p?`${p.name}公共建设：地点(${p.at.x},${p.at.y})，${p.width}×${p.height}格，${p.mode==='conversion'?'原建筑改为'+constructionNames[p.kind]:p.mode==='expansion'?'扩建原房屋':'新建'+constructionNames[p.kind]}${p.terrain?.wetFooting?`，湿压路基实做${p.stages[0].minutes}分钟，首次实际施工者自愿用本人原桶1份原水或安全清水`:''}，时薪${p.wagePerHour}钱、木石采购价${p.prices.wood}/${p.prices.stone}钱，授权提议人管理${m.durationDays}日，金库拨款${m.amount}钱`:'原公共建设工程';
  }
  const place=w.buildings.find(b=>b.id===m.buildingId)?.name??'指定用房';
  return m.kind==='service'?`${place}每次完成服务付 ${m.wagePerService} 钱，工资总额 ${m.wageBudget} 钱、采购总额 ${m.suppliesBudget} 钱，期限 ${m.durationDays} 日（${priceLabel(m)}）`:
  `${place}一次修缮，工资 ${m.wage} 钱、材料采购限额 ${m.suppliesBudget} 钱，期限 ${m.durationDays} 日（6木材、4石料，${priceLabel(m)}，修复30点）`;
 }
 function measureError(w:World,m:CivicMeasure):string|null {
+ if(m.kind==='installRack')return rackMeasureError(w,m);
  if(!m||!integer(m.durationDays,1,28))return '公共授权期限须为 1 至 28 日';
+ if(m.kind==='festivalSponsor')return sponsorMeasureError(w,m);
+ if(m.kind==='reserveCredit')return reserveCreditMeasureError(w,m);
+ if(m.kind==='foodReserve')return reserveMeasureError(w,m);
  if(m.kind==='fixtureRemoval')return fixtureMeasureError(w,m);
  if(m.kind==='salesTax')return integer(m.basisPoints,0,1500)?null:'销售税须在 0% 至 15% 之间';
  if(m.kind==='careSupport'){const c=w.longCare?.agreements.find(c=>c.id===m.agreementId);return c&&c.status==='offered'&&!c.funding&&integer(m.amount,1,2000)&&m.amount===c.fee*(c.endDay-c.startDay)*c.visitsPerDay&&m.durationDays===c.endDay-c.startDay&&w.minute<c.startDay*DAY+c.startMinute+c.windowMinutes?null:'需要尚未接受的具体照护约定，以及与其完整次数、费用和期限一致的有限额度';}
@@ -69,7 +90,10 @@ function measureError(w:World,m:CivicMeasure):string|null {
 }
 function duplicateMeasure(a:CivicMeasure,b:CivicMeasure){
  if(a.kind!==b.kind)return false;
+ if(a.kind==='installRack')return b.kind==='installRack'&&a.buildingId===b.buildingId;
  if(a.kind==='fixtureRemoval')return b.kind==='fixtureRemoval'&&a.stationId===b.stationId;
+ if(a.kind==='festivalSponsor')return b.kind==='festivalSponsor'&&a.occasionId===b.occasionId;
+ if(a.kind==='reserveCredit')return b.kind==='reserveCredit'&&a.reserveId===b.reserveId;
  if(a.kind==='salesTax')return true;
  if(a.kind==='careSupport')return b.kind==='careSupport'&&a.agreementId===b.agreementId;
  if(a.kind==='pension')return b.kind==='pension'&&a.beneficiaryId===b.beneficiaryId;
@@ -79,15 +103,21 @@ function duplicateMeasure(a:CivicMeasure,b:CivicMeasure){
 }
 function finishProposal(w:World,p:CivicProposal):void {
  if(p.status!=='open')return;
- const yes=Object.values(p.votes).filter(Boolean).length,no=Object.values(p.votes).filter(v=>!v).length;
- const majority=Math.floor(p.electorate.length/2)+1,quorum=Math.ceil(p.electorate.length/2);
+ const electorate=[...new Set(p.electorate)];
+ const votes=electorate.map(id=>p.votes[id]);
+ const yes=votes.filter(v=>v===true).length,no=votes.filter(v=>v===false).length;
+ const majority=Math.max(2,Math.floor(electorate.length/2)+1),quorum=Math.max(2,Math.ceil(electorate.length/2));
  if(w.minute<p.closesAt&&yes<majority&&no<majority)return;
- const passed=yes>no&&yes+no>=quorum&&(w.minute>=p.closesAt||yes>=majority);
+ const passed=electorate.length>=MIN_CIVIC_ELECTORATE&&yes>=2&&yes>no&&yes+no>=quorum&&(w.minute>=p.closesAt||yes>=majority);
  p.decidedAt=w.minute;p.status=passed?'approved':'rejected';
  const place=w.buildings.find(b=>b.id===p.buildingId)!;
  if(passed){
   const m=p.measure;
-  if(m.kind==='fixtureRemoval'){const error=authorizeFixtureRemoval(w,m,p.id);if(error){p.status='unfunded';p.executionError=error;}}
+  if(m.kind==='festivalSponsor'){const error=authorizeFestival(w,m,p.id);if(error){p.status='unfunded';p.executionError=error;}}
+  else if(m.kind==='foodReserve'){const error=authorizeFoodReserve(w,m,p.id);if(error){p.status='unfunded';p.executionError=error;}}
+  else if(m.kind==='reserveCredit'){const error=authorizeReserveCredit(w,m,p.id);if(error){p.status='unfunded';p.executionError=error;}}
+  else if(m.kind==='installRack'){const error=authorizeRack(w,m,p.id);if(error){p.status='unfunded';p.executionError=error;}}
+  else if(m.kind==='fixtureRemoval'){const error=authorizeFixtureRemoval(w,m,p.id);if(error){p.status='unfunded';p.executionError=error;}}
   else if(m.kind==='salesTax')w.civic!.salesTax={basisPoints:m.basisPoints,expiresAt:w.minute+m.durationDays*DAY,proposalId:p.id};
   else if(m.kind==='careSupport'){const error=authorizeLongCare(w,m.agreementId,m.amount,m.durationDays,p.id);if(error){p.status='unfunded';p.executionError=error;}}
   else if(m.kind==='pension'){const error=authorizePension(w,m.beneficiaryId,m.amountPerDay,m.durationDays,p.id);if(error){p.status='unfunded';p.executionError=error;}}
@@ -115,7 +145,9 @@ function refund(w:World,account:string,reference:string){const balance=accountBa
 export function advanceCivic(w:World):void {
  if(w.mode!=='formal')return;
  initializeCivic(w);
+ advanceFoodReserves(w);expireReserveCredits(w);advanceReviews(w);
  for(const p of w.civic!.proposals)if(p.status==='open')finishProposal(w,p);
+ advanceReserveShopSupply(w);
  if(w.civic!.salesTax&&w.civic!.salesTax.expiresAt<=w.minute)w.civic!.salesTax=null;
  for(const b of w.civic!.budgets){
   if(b.repairWorkerId){
@@ -129,26 +161,49 @@ export function advanceCivic(w:World):void {
   if(place)tell(w,place,`${place.name}的公共预算到期，未承诺的余款已退回金库；续办仍需新的居民表决。`);
  }
  // Closed proposals and budgets retain a bounded public history; no active obligation is discarded.
+ const outstandingTickets=(w.civic!.paymentTickets??[]).filter(t=>!t.review||t.review.status==='open');
+ const ticketProposals=new Set(outstandingTickets.map(t=>t.proposalId)),ticketBudgets=new Set(outstandingTickets.map(t=>t.budgetId));
+ for(const c of w.civic!.reserveCredits??[])if(['offered','accepted','owed'].includes(c.status))ticketProposals.add(c.proposalId);
  const active=new Set(w.duties?.shifts.filter(s=>!['finished','unfilled'].includes(s.status)).map(s=>s.funding?.budgetId));
- w.civic!.proposals=w.civic!.proposals.filter((p,i,all)=>p.status==='open'||i>=all.length-80||w.civic!.budgets.some(b=>b.proposalId===p.id&&b.status==='active'));
- w.civic!.budgets=w.civic!.budgets.filter((b,i,all)=>b.status==='active'||active.has(b.id)||i>=all.length-80);
+ w.civic!.proposals=w.civic!.proposals.filter((p,i,all)=>p.status==='open'||ticketProposals.has(p.id)||i>=all.length-80||w.civic!.budgets.some(b=>b.proposalId===p.id&&b.status==='active')||w.civic!.reserves?.some(r=>r.proposalId===p.id&&r.status==='active'));
+ w.civic!.budgets=w.civic!.budgets.filter((b,i,all)=>b.status==='active'||ticketBudgets.has(b.id)||active.has(b.id)||i>=all.length-80);
 }
 function actionPlace(w:World,a:CivicAction):Building|undefined {
+ if(isReserveShopAction(a))return 'buildingId'in a?w.buildings.find(b=>b.id===a.buildingId):undefined;
+ if(isReserveCreditAction(a)){const c=reserveCredit(w,a.creditId);return c?board(w,c.buildingId):undefined;}
+ if(a.operation==='reviewTicket'){const t=paymentTicket(w,a.ticketId);return t?board(w,t.buildingId):undefined;}
  if(a.operation==='donate'||a.operation==='propose')return board(w,a.buildingId);
  if(a.operation==='vote')return w.buildings.find(b=>b.ownerId==='commons'&&b.condition>=0&&w.civic?.proposals.some(p=>p.id===a.proposalId));
- const budget=w.civic?.budgets.find(b=>b.id===a.budgetId);
+ const budget=a.operation==='supplyReserve'||a.operation==='openReserve'||a.operation==='deliverReserve'||a.operation==='acceptProcurement'||a.operation==='declineProcurement'?w.civic?.reserves?.find(p=>p.id===a.reserveId):w.civic?.budgets.find(b=>b.id===a.budgetId);
  return budget?w.buildings.find(b=>b.id===budget.buildingId&&b.ownerId==='commons'&&b.condition>=0):undefined;
 }
 export function civicReason(w:World,r:Resident,a:CivicAction):string|null {
  if(w.mode!=='formal'||!w.civic||!capable(w,r))return '当前不能处理公共事务';
+ if(isReserveShopAction(a))return reserveShopSupplyReason(w,r,a);
  let place=actionPlace(w,a);
  if(a.operation==='vote')place=w.buildings.find(b=>board(w,b.id)&&local(r,b));
  if(!place)return '须在真实的公共公告板或预算用房办理';
  if(!local(r,place))return '请先亲自到公告板或交货地点查看';
+ if(isReserveCreditAction(a))return reserveCreditReason(w,r,a);
+ if(a.operation==='reviewTicket')return reviewReason(w,r,a);
+ if(a.operation==='acceptProcurement'||a.operation==='declineProcurement'){
+  const p=w.civic.reserves?.find(p=>p.id===a.reserveId),f=p?.foreignProcurement;
+  return p?.status==='active'&&p.startsAt<=w.minute&&p.expiresAt>w.minute&&place.condition>0&&f?.alternateId===r.id&&!f.alternateDecision?null:'本人没有等待答复的有效候补经办条款';
+ }
+ if(a.operation==='deliverReserve')return publicCargoDeliveryReason(w,r,a);
+ if(a.operation==='supplyReserve'||a.operation==='openReserve'){if(place.kind!=='lodge'||place.condition<=0)return '储备须有完好的公共共屋';return reserveDeliveryReason(w,r,a);}
  if(a.operation==='donate')return integer(a.amount,1,1000)&&r.coins>=a.amount?null:'捐款需要本人真实持有的钱款';
  if(a.operation==='propose'){
+  if(a.measure.kind==='installRack'&&a.measure.ownerId!==r.id)return '须由原实物所有者亲自提出安装';
+  if(a.measure.kind==='foodReserve'&&a.measure.foreignProcurement?.handlerId!==undefined&&a.measure.foreignProcurement.handlerId!==r.id)return '本轮镇外采购须由提议人自愿担任经办人';
+  if(a.measure.kind==='reserveCredit'){
+   const {supplierId}=a.measure,supplier=w.residents.find(p=>p.id===supplierId);
+   if(!supplier||r.id!==supplier.id&&!r.knownPeople.includes(supplier.id)&&!coLocated(w,r,supplier,6))return '本人须认识或当面见到具名供货人';
+  }
   if(!citizen(w,r))return '公共议案由成年常住居民提出';
+  if(new Set(w.residents.filter(p=>elector(w,p)).map(p=>p.id)).size<MIN_CIVIC_ELECTORATE)return '不足三位成年常住选民，不得新设公共支出、税收或常规授权；仅保留既有有限救助和已生效义务';
   const problem=measureError(w,a.measure);if(problem)return problem;
+  if(a.measure.kind==='festivalSponsor'){const id=a.measure.occasionId;if(!w.culture?.events.some(e=>e.id===id&&e.knownBy.includes(r.id)))return '本人尚未获知这场节庆';}
   if(a.measure.kind==='careSupport'){const id=a.measure.agreementId;const c=w.longCare?.agreements.find(c=>c.id===id);if(!c||(c.knownBy??[]).includes(r.id)===false)return '本人尚未实际获知这项具体照护约定';}
   if(a.measure.kind==='pension'){const id=a.measure.beneficiaryId;const p=w.residents.find(p=>p.id===id);if(!p||p.id!==r.id&&!r.knownPeople.includes(p.id)||ageYears(p.bornAt,w.minute)<65&&!coLocated(w,r,p,6))return '本人须实际认识受助者，行动受限需要本人眼前可观察的实际情况';}
   if(a.measure.kind!=='salesTax'&&a.measure.buildingId!==place.id)return '请到指定用房提出本处预算';
@@ -168,6 +223,7 @@ export function civicReason(w:World,r:Resident,a:CivicAction):string|null {
   const limits=b.kind==='repair'?{wood:6,stone:4}:place.kind==='clinic'?{meal:18,water:18}:{turnip:36,water:18};
   const limit=(limits as Inventory)[item]??0,stored=w.civic.stores[place.id]?.[item]??0;
   if(!price||!integer(a.quantity,1,12)||stored+a.quantity>limit||!has(r.inventory,{[item]:a.quantity}))return '交货物品须符合本处采购需求、容量和本人实际库存';
+  if(a.holdForReview!==undefined&&(!integer(a.holdForReview,1,price*a.quantity)||!w.civic.proposals.some(p=>p.id===b.proposalId&&p.status==='approved'&&p.budgetId===b.id)))return '现场复核须有原议案及本批货款以内的具体争议金额';
   return accountBalance(w,b.supplyAccount)>=price*a.quantity?null:'采购余额不足';
  }
  if(b.repairWorkerId&&b.repairWorkerId!==r.id)return '已有另一位居民在现场承担这项修缮';
@@ -178,8 +234,9 @@ export function civicReason(w:World,r:Resident,a:CivicAction):string|null {
 }
 export function civicTarget(w:World,r:Resident,a:CivicAction):{target:Vec;duration:number;error?:string} {
  const error=civicReason(w,r,a);if(error)return {target:r.at,duration:0,error};
+ if(isReserveShopAction(a))return reserveShopSupplyTarget(w,r,a);
  const place=a.operation==='vote'?w.buildings.find(b=>board(w,b.id)&&local(r,b))!:actionPlace(w,a)!;
- return {target:{...place.door},duration:a.operation==='repair'?120:2};
+ return {target:{...place.door},duration:a.operation==='repair'?120:a.operation==='supplyReserve'||a.operation==='openReserve'||a.operation==='deliverReserve'||a.operation==='deliverReserveCredit'?5:2};
 }
 /** First actual arrival claims the single repair assignment; a plan on the road cannot reserve the worksite. */
 export function civicWorkError(w:World,r:Resident,a:CivicAction):string|null {
@@ -196,6 +253,32 @@ export function civicWorkError(w:World,r:Resident,a:CivicAction):string|null {
 function completeCivicAtomic(w:World,r:Resident,a:CivicAction):string|null {
  const mark=r.activity?.planId?`civic-action:${r.activity.planId}:${r.activity.startedAt}:${a.operation}`:null;
  if(mark&&hasReceipt(w,mark))return null;
+ if(isReserveShopAction(a)){
+  const error=civicReason(w,r,a);if(error)return error;
+  const result=completeReserveShopSupply(w,r,a);if(!result){if(mark)w.processed.push(mark);r.revision++;}return result;
+ }
+ if(isReserveCreditAction(a)){
+  const error=civicReason(w,r,a);if(error)return error;
+  const result=completeReserveCredit(w,r,a,actionPlace(w,a)!);if(!result){if(mark)w.processed.push(mark);r.revision++;}return result;
+ }
+ if(a.operation==='reviewTicket'){
+  const error=civicReason(w,r,a);if(error)return error;
+  const result=completeReview(w,r,a,actionPlace(w,a)!);if(!result){if(mark)w.processed.push(mark);r.revision++;}return result;
+ }
+ if(a.operation==='acceptProcurement'||a.operation==='declineProcurement'){
+  const error=civicReason(w,r,a);if(error)return error;
+  const p=w.civic!.reserves!.find(p=>p.id===a.reserveId)!,b=actionPlace(w,a)!;
+  if(!same(r.at,b.door)||r.inside)return '须亲自到原共屋告示处答复经办条款';
+  const accepted=a.operation==='acceptProcurement';p.foreignProcurement!.alternateDecision={accepted,at:w.minute};
+  tell(w,b,`${r.name}亲自${accepted?'接受':'拒绝'}担任这次公粮采购的列名候补，经费、商人、原共屋、数量和期限沿用原表决。`,[r.id]);
+  if(mark)w.processed.push(mark);r.revision++;return null;
+ }
+ if(a.operation==='deliverReserve'){const error=civicReason(w,r,a);if(error)return error;return completePublicCargoDelivery(w,r,a);}
+ if(a.operation==='supplyReserve'||a.operation==='openReserve'){
+  const previous=w.civic?.reserves?.find(p=>p.id===a.reserveId)?.receipts.find(x=>x.id===a.receiptId);
+  if(previous)return previous.personId===r.id&&previous.operation===a.operation&&previous.quantity===a.quantity?null:'原交付回执不属于本次行动';
+  const error=civicReason(w,r,a);if(error)return error;return completeReserveDelivery(w,r,a);
+ }
  const error=a.operation==='repair'?civicWorkError(w,r,a):civicReason(w,r,a);if(error)return error;
  const place=a.operation==='vote'?w.buildings.find(b=>board(w,b.id)&&same(r.at,b.door))!:actionPlace(w,a)!;
  if(!place||!same(r.at,place.door))return '须亲自完成到场、交货或投票';
@@ -205,8 +288,10 @@ function completeCivicAtomic(w:World,r:Resident,a:CivicAction):string|null {
   if(!moveCoins(w,`resident:${r.id}`,'treasury',a.amount,'自愿公共捐款',reference))return '捐款未能完成';
   c.totals.donations+=a.amount;tell(w,place,`${r.name}自愿将 ${a.amount} 钱交入公共金库；支出仍需居民议案与表决。`,[r.id]);
  }else if(a.operation==='propose'){
-  const electorate=w.residents.filter(p=>citizen(w,p)).map(p=>p.id);
-  const p:CivicProposal={id:`civic-proposal:${w.id}:${c.nextSerial++}`,proposerId:r.id,buildingId:place.id,createdAt:w.minute,closesAt:w.minute+4*DAY,electorate,votes:{},measure:a.measure.kind==='fixtureRemoval'||a.measure.kind==='salesTax'||a.measure.kind==='construction'||a.measure.kind==='education'||a.measure.kind==='careSupport'||a.measure.kind==='pension'?structuredClone(a.measure):{...structuredClone(a.measure),prices:quotePrices(a.measure)},status:'open',decidedAt:null,budgetId:null};
+  if(a.measure.kind==='installRack'&&a.measure.ownerId!==r.id)return '须由原实物所有者亲自提出安装';
+  if(a.measure.kind==='foodReserve'&&a.measure.foreignProcurement?.handlerId!==undefined&&a.measure.foreignProcurement.handlerId!==r.id)return '本轮镇外采购须由提议人自愿担任经办人';
+  const electorate=[...new Set(w.residents.filter(p=>elector(w,p)).map(p=>p.id))];
+  const p:CivicProposal={id:`civic-proposal:${w.id}:${c.nextSerial++}`,proposerId:r.id,buildingId:place.id,createdAt:w.minute,closesAt:w.minute+4*DAY,electorate,votes:{},measure:a.measure.kind==='service'||a.measure.kind==='repair'?{...structuredClone(a.measure),prices:quotePrices(a.measure)}:structuredClone(a.measure),status:'open',decidedAt:null,budgetId:null};
   c.proposals.push(p);tell(w,place,`${r.name}提出公共议案：${measureLabel(w,a.measure)}。全体登记成年居民各自表决，最迟四日后计票。`,[r.id]);
  }else if(a.operation==='vote'){
   const p=c.proposals.find(p=>p.id===a.proposalId)!;p.votes[r.id]=a.accept;
@@ -215,18 +300,28 @@ function completeCivicAtomic(w:World,r:Resident,a:CivicAction):string|null {
   const b=c.budgets.find(b=>b.id===a.budgetId)!;
   const stock=c.stores[place.id]??={};
   if(a.operation==='supply'){
+   if(a.holdForReview&&r.inside)return '现场交货并提复核须在原公告处门外';
    const amount=b.prices[a.item]!*a.quantity;
    if(!moveCoins(w,b.supplyAccount,`resident:${r.id}`,amount,'公共物资采购',reference))return '采购付款未能完成';
    change(r.inventory,{[a.item]:a.quantity},-1);change(stock,{[a.item]:a.quantity},1);change(w.economy!.treasuryStock,{[a.item]:a.quantity},1);
    b.purchased[a.item]=(b.purchased[a.item]??0)+a.quantity;b.spentSupplies+=amount;c.totals.procurement+=amount;
-   tell(w,place,`${r.name}按已通过的采购报价，向${place.name}交付 ${a.quantity} 份${itemNames[a.item]}，实际收到 ${amount} 钱。`,[r.id]);
+   const ev=tell(w,place,`${r.name}按已通过的采购报价，向${place.name}交付 ${a.quantity} 份${itemNames[a.item]}，实际收到 ${amount} 钱。`,[r.id]);
+   const ticket=recordPublicPayment(w,b,r,'delivery',reference,ev,a.quantity,b.prices[a.item]!,itemNames[a.item],a.item);
+   if(a.holdForReview&&ticket){
+    const action={type:'civic' as const,operation:'reviewTicket' as const,ticketId:ticket.id,version:0,amount:a.holdForReview};
+    const filed=completeReview(w,r,{...action,step:'file'},place);
+    if(filed||!ticket.review)throw Error('公共交货复核凭据未能登记');
+    const held=completeReview(w,r,{...action,step:'deposit',version:ticket.review.version},place);
+    if(held)throw Error('公共交货复核款未能封存');
+   }
   }else{
    if(!moveCoins(w,b.wageAccount,`resident:${r.id}`,b.wage,'公共修缮工资',reference))return '修缮工资未能支付';
    change(stock,{wood:6,stone:4},-1);change(w.economy!.treasuryStock,{wood:6,stone:4},-1);
    place.condition=Math.min(100,place.condition+30);r.skills.building+=0.03;
    b.paidWages+=b.wage;b.status='completed';delete b.repairWorkerId;c.totals.wages+=b.wage;c.totals.repairs++;
    refund(w,b.supplyAccount,`${b.id}:repair-unused-supplies`);refund(w,b.wageAccount,`${b.id}:repair-unused-wages`);
-   tell(w,place,`${r.name}实际完成了${place.name}的修缮，使用公有 6 木材、4 石料，收到 ${b.wage} 钱工资。`,[r.id]);
+   const ev=tell(w,place,`${r.name}实际完成了${place.name}的修缮，使用公有 6 木材、4 石料，收到 ${b.wage} 钱工资。`,[r.id]);
+   recordPublicPayment(w,b,r,'repair',reference,ev,1,b.wage,'一次现场修缮');
   }
  }
  if(mark)w.processed.push(mark);
@@ -267,3 +362,4 @@ export function closeShiftFunding(w:World,shift:PublicShift):void {
 }
 
 export function completeCivic(w:World,r:Resident,a:CivicAction):string|null{return foodTransaction(w,()=>completeCivicAtomic(w,r,a));}
+import {authorizeReserveCredit,completeReserveCredit,expireReserveCredits,isReserveCreditAction,reserveCredit,reserveCreditLabel,reserveCreditMeasureError,reserveCreditReason} from './reserve-credit.js';

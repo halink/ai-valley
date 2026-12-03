@@ -1,4 +1,4 @@
-import type {Vec} from './types.js';
+import type {Vec,World} from './types.js';
 
 export const FORMAL_WIDTH = 640;
 export const FORMAL_HEIGHT = 480;
@@ -9,6 +9,7 @@ interface Region {
   name: string;
   bounds: {x:number; y:number; width:number; height:number};
   landmark: Vec;
+  description?:string;
 }
 
 export const FORMAL_REGIONS: readonly Region[] = [
@@ -20,3 +21,8 @@ export const FORMAL_REGIONS: readonly Region[] = [
   {id:'forest-road', name:'西南林道', bounds:{x:0,y:336,width:320,height:144}, landmark:{x:96,y:394}},
   {id:'estuary', name:'东南河口与海岸', bounds:{x:320,y:336,width:320,height:144}, landmark:{x:526,y:399}},
 ];
+
+export function baseFormalRegions(map:Pick<World['map'],'suzhouGarden'>):readonly Region[]{
+  const garden=map.suzhouGarden;
+  return garden?garden.districts.map(({id,name,bounds,at,description})=>({id,name,bounds,landmark:at,description})):FORMAL_REGIONS;
+}

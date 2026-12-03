@@ -1,15 +1,20 @@
+import {observerSocialAppointmentEvent} from '../shared/social-appointments.js';
 import {VALLEY_VERSION} from '../shared/version.js';
 import {FAST_DAY_MINUTES} from '../world/time.js';
 import {parseHistoryQuery,HistoryQueryError} from './history-query.js';
 import type {Biography} from '../shared/history.js';
-import {createServer,type ServerResponse} from 'node:http';
-import {readFileSync,statSync} from 'node:fs';
+import {createServer,type Server,type ServerResponse} from 'node:http';
+import {existsSync,readFileSync,statSync} from 'node:fs';
+import {assertGodotWebExport,serveGodotWeb} from './godot-web.js';
+import type {ValleySpiritDialogueAccess} from './valley-spirit-dialogue-http.js';
+import {frontierWeb} from './frontier-web.js';
 import {resolve,extname} from 'node:path';
 import {gzipSync} from 'node:zlib';
 import type {ValleyRuntime} from './runtime.js';
 import type {Snapshot} from '../shared/types.js';
 import {observerFrame} from './observer-feed.js';
 import type {WorldStore} from './store.js';
+import type {ProductionModelPolicy} from './production-model-policy.js';
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon','.woff2':'font/woff2'};
 const jsonHeaders={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Accept-Encoding'};
 const eventHeaders={'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'};
@@ -17,7 +22,10 @@ const acceptsGzip=(value:string|undefined)=>value?.split(',').some(encoding=>{
  const [name,...parameters]=encoding.trim().toLowerCase().split(';');
  return name.trim()==='gzip'&&!parameters.some(p=>/^q\s*=\s*0(?:\.0+)?\s*$/.test(p.trim()));
 })??false;
-export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root:string){
+export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root:string,server:Server=createServer(),productionModelPolicy?:ProductionModelPolicy,selfHostedStatus?:()=>{mode:'self-hosted';supervised:false;actualProviderCostCny:null;pricingVerified:false;unresolved:boolean;primary:string;backup:string|null},frontierAccess?:ValleySpiritDialogueAccess){
+ const web=existsSync(resolve(root,'index.wasm'))?assertGodotWebExport(root):undefined;
+ const frontier=web&&runtime.world.scenario==='frontier'
+  ?frontierWeb(()=>runtime.world,store,runtime.world.metrics.configured?'model':'disabled',false,frontierAccess?{complete:runtime.spiritModelConfigured?m=>runtime.completeValleySpirit(m):undefined,readEffect:(id,digest)=>runtime.readFrontierEffect(id,digest),applyEffect:(id,e,digest)=>runtime.applyFrontierEffect(id,e,digest)}:{},frontierAccess):undefined;
  const clients=new Map<ServerResponse,Snapshot>();
  let cache:{snapshot:Snapshot;body?:string;gzip?:Buffer;baseline?:string}|undefined;
  const currentSnapshot=()=>{
@@ -41,8 +49,13 @@ export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root
    clients.set(client,current);
   }
  });
- const server=createServer((req,res)=>{
+ server.on('request',(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');
+  if(web){
+   if(serveGodotWeb(req,res,web))return;
+   if(['/ai-town','/ai-town/'].includes(req.url??'')){res.writeHead(308,{Location:'/'});res.end();return;}
+   if(frontier&&(req.url!=='/ai-town/api/world'||req.headers['x-valley-view']==='godot')&&frontier(req,res))return;
+  }
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'");
   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405,{'Allow':'GET, HEAD'});res.end('Observer access is read-only');return;}
   let url:URL;try{url=new URL(req.url??'/', 'http://localhost');}catch{res.writeHead(400);res.end();return;}
@@ -65,9 +78,10 @@ export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root
    }else{res.writeHead(200,jsonHeaders);res.end(body);}
    return;
   }
-  if(pathname==='/ai-town/api/health'){json({ok:true,version:VALLEY_VERSION,mode:runtime.world.mode,revision:runtime.world.revision,clockPaused:runtime.world.clock.paused,modelConfigured:runtime.world.metrics.configured});return;}
+  if(pathname==='/ai-town/api/health'){json({ok:true,version:VALLEY_VERSION,mode:runtime.world.mode,revision:runtime.world.revision,clockPaused:runtime.world.clock.paused,modelConfigured:runtime.world.metrics.configured,
+   ...(productionModelPolicy?{ready:false,modelExecution:productionModelPolicy}:{} ),...(selfHostedStatus?{selfHosted:selfHostedStatus()}:{} )});return;}
   if(pathname==='/ai-town/api/history/page'){
-   try{json({...store.historyPage(runtime.world.id,parseHistoryQuery(url.searchParams)),observedRevision:runtime.world.revision});}catch(error){json({error:error instanceof HistoryQueryError?error.message:'history_unavailable'},error instanceof HistoryQueryError?400:500);}return;
+   try{const page=store.historyPage(runtime.world.id,parseHistoryQuery(url.searchParams));json({...page,events:page.events.map(observerSocialAppointmentEvent),observedRevision:runtime.world.revision});}catch(error){json({error:error instanceof HistoryQueryError?error.message:'history_unavailable'},error instanceof HistoryQueryError?400:500);}return;
   }
   const biographyPath=pathname.match(/^\/ai-town\/api\/people\/([^/]+)\/biography$/);
   if(biographyPath){
@@ -75,11 +89,11 @@ export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root
    const w=runtime.world,r=w.residents.find(r=>r.id===id);if(!r){json({error:'person_not_found'},404);return;}
    const archive=store.personArchive(w.id,id),history=store.historyPage(w.id,{personId:id,limit:40,populationOnly:true});
    const partners=archive.partners.slice();for(const tie of r.relations.filter(t=>t.partner))if(!partners.some(p=>p.personId===tie.targetId&&p.endedAt===null))partners.push({personId:tie.targetId,kind:tie.partner!,startedAt:null,endedAt:null,sourceEvents:[]});
-   const result:Biography={worldId:w.id,person:{id:r.id,name:r.name,bornAt:r.bornAt,status:r.status,residency:r.residency,deathAt:r.deathAt,deathCause:r.deathCause,deathDetail:r.deathDetail,homeId:r.homeId,parents:[...r.parents],adoptiveParents:[...(r.adoptiveParents??[])],guardianIds:[...r.guardianIds]},...archive,partners,history:{...history,observedRevision:w.revision}};json(result);return;
+   const result:Biography={worldId:w.id,person:{id:r.id,name:r.name,bornAt:r.bornAt,status:r.status,residency:r.residency,deathAt:r.deathAt,deathCause:r.deathCause,deathDetail:r.deathDetail,homeId:r.homeId,parents:[...r.parents],adoptiveParents:[...(r.adoptiveParents??[])],guardianIds:[...r.guardianIds]},...archive,partners,history:{...history,events:history.events.map(observerSocialAppointmentEvent),observedRevision:w.revision}};json(result);return;
   }
   if(pathname==='/ai-town/api/history'){
    const before=Number(url.searchParams.get('before')??Number.MAX_SAFE_INTEGER);if(!Number.isFinite(before)){json({error:'invalid_cursor'},400);return;}
-   json({events:store.history(runtime.world.id,before)});return;
+   json({events:store.history(runtime.world.id,before).map(observerSocialAppointmentEvent)});return;
   }
   if(pathname==='/ai-town/api/events'){
    if(req.method==='HEAD'){res.writeHead(200,eventHeaders);res.end();return;}
@@ -93,7 +107,7 @@ export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root
    res.on('close',()=>{clearInterval(heartbeat);clients.delete(res);});return;
   }
   if(pathname==='/ai-town'){res.writeHead(308,{Location:'/ai-town/'+url.search});res.end();return;}
-  if(!pathname.startsWith('/ai-town/')){res.writeHead(404);res.end();return;}
+  if(web||!pathname.startsWith('/ai-town/')){res.writeHead(404);res.end();return;}
   let relative:string;try{relative=decodeURIComponent(pathname.slice('/ai-town/'.length));}catch{res.writeHead(400);res.end();return;}
   if(!relative)relative='index.html';
   const file=resolve(root,relative);

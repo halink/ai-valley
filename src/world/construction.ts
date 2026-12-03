@@ -1,3 +1,4 @@
+import {landConstructionError} from '../shared/land-rights.js';
 import {mayUseDesignedBuilding} from './resident-designs.js';
 import {hasReceipt} from './receipts.js';
 import {estateStock,estateLocation} from './estate-custody.js';
@@ -9,8 +10,11 @@ import {accountBalance,initializeEconomy,moveCoins} from './economy.js';
 import {constructionFootprint,constructionNames,constructionSiteError,constructionStages,proposedSite} from './construction-sites.js';
 import {distance,findPath,same} from './navigation.js';
 import {ageYears,DAY} from './time.js';
+import {employmentTermsOn} from '../shared/employment.js';
 import {emitEvent,emitLedgerEvent} from './events.js';
+import {footingWater,requiresFootingWater,useFootingWater,wetFootingMinutes} from './road-wet-footing.js';
 
+export const CONSTRUCTION_INSPECTION_RANGE=16;
 const integer=(n:unknown,min:number,max:number):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=min&&n<=max;
 const capable=(w:World,r:Resident)=>r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress&&ageYears(r.bornAt,w.minute)>=18;
 const live=(p:ConstructionProject)=>['planned','active','paused'].includes(p.status);
@@ -29,7 +33,7 @@ export function neededConstructionMaterials(p:ConstructionProject):Inventory {
  for(const stage of p.stages)if(stage.startedAt===null)for(const [item,n]of Object.entries(stage.materials))add(wanted,item as Item,n!);
  return {wood:Math.max(0,wanted.wood!-stockCount(p.stock,'wood')),stone:Math.max(0,wanted.stone!-stockCount(p.stock,'stone'))};
 }
-function tell(w:World,p:ConstructionProject,text:string,actors=[p.managerId]){emitEvent(w,{kind:'construction',actors,place:{...p.door},text});}
+function tell(w:World,p:ConstructionProject,text:string,actors=[p.managerId]){emitEvent(w,{kind:'construction',economicRecord:{projectId:p.id},actors,place:{...p.door},text});}
 function transfer(w:World,from:string,to:string,n:number,reason:string,reference:string){if(n>0&&!moveCoins(w,from,to,n,reason,reference))throw new Error('construction_transfer_failed:'+reason);}
 function grant(p:ConstructionProject,source:string,amount:number){let g=p.grants.find(g=>g.source===source);if(!g){g={source,amount:0,remaining:0,refunded:0};p.grants.push(g);}g.amount+=amount;g.remaining+=amount;}
 function spend(p:ConstructionProject,amount:number){
@@ -69,7 +73,7 @@ function settleDeceasedContributors(w:World,p:ConstructionProject){
  }
  p.stock=p.stock.filter(l=>l.quantity>0);
  if(live(p)){p.status='paused';p.reason='资助或供料者去世，未用钱物已归遗产，等待负责人重新决定施工';}
- p.updatedAt=w.minute;emitLedgerEvent(w,{kind:'construction',actors:[p.managerId,...deceased.map(id=>id.slice(9))],place:{...p.door},text:`${p.name}的逝者未用钱款和未投入材料已保全至各自遗产；已挣工资和已完成部分保留，原施工委托结清，复工须重新决定。`});
+ p.updatedAt=w.minute;emitLedgerEvent(w,{kind:'construction',economicRecord:{projectId:p.id},actors:[p.managerId,...deceased.map(id=>id.slice(9))],place:{...p.door},text:`${p.name}的逝者未用钱款和未投入材料已保全至各自遗产；已挣工资和已完成部分保留，原施工委托结清，复工须重新决定。`});
 }
 function cancelProject(w:World,p:ConstructionProject,reason:string,internal=false){
  for(const c of p.workers)endWorker(w,p,c,'released');
@@ -77,12 +81,12 @@ function cancelProject(w:World,p:ConstructionProject,reason:string,internal=fals
  for(const lot of p.stock)addLot(p.claims,lot.source==='owner'?(p.ownerId==='commons'?'treasury':`resident:${p.ownerId}`):lot.source,lot.item,lot.quantity);
  p.stock=[];p.status=Object.values(p.incorporated).some(n=>n!>0)?'abandoned':'cancelled';p.reserved=p.status==='abandoned';p.reason=reason;p.updatedAt=w.minute;
  clearClaimsForDeaths(w,p);
- const text=`${p.name}${reason}。${p.reserved?'已施工部分保留在原址，需另行决定复工或拆除':'未开工占地已经释放'}；未用实物在工地按原归属保管，须本人领取。`;if(internal)emitLedgerEvent(w,{kind:'construction',actors:[p.ownerId,p.managerId],place:{...p.door},text});else tell(w,p,text);
+ const text=`${p.name}${reason}。${p.reserved?'已施工部分保留在原址，需另行决定复工或拆除':'未开工占地已经释放'}；未用实物在工地按原归属保管，须本人领取。`;if(internal)emitLedgerEvent(w,{kind:'construction',economicRecord:{projectId:p.id},actors:[p.ownerId,p.managerId],place:{...p.door},text});else tell(w,p,text);
 }
 export function initializeConstruction(w:World):void {
  if(w.mode!=='formal')return;initializeEconomy(w);initializeInfrastructure(w);
  w.construction??={projects:[],nextSerial:1,yards:{},knownProjects:{},totals:{completed:0,expanded:0,labor:0,wages:0,procurement:0,demolished:0}};
- w.definitions['construction/rules@1']??={id:'construction/rules',version:1,kind:'action',dependencies:[],data:{publicAreas:[{x:208,y:144,width:240,height:192}],stages:['基础与地基','梁柱与墙体','屋顶与交付'],demolitionRecovery:.5}};
+ w.definitions['construction/rules@1']??={id:'construction/rules',version:1,kind:'action',dependencies:[],data:{publicAreas:structuredClone(w.map.suzhouGarden?.publicAreas??[{x:208,y:144,width:240,height:192}]),stages:['基础与地基','梁柱与墙体','屋顶与交付'],demolitionRecovery:.5}};
  w.activeDefinitions['construction/rules']??='construction/rules@1';
  for(const b of w.buildings)w.construction.yards[b.id]??={x:b.at.x-2,y:b.at.y-2,width:b.width+4,height:b.height+2};
 }
@@ -117,6 +121,8 @@ export function advanceConstruction(w:World):void {
   settleDeceasedContributors(w,p);
   const owner=w.residents.find(r=>r.id===p.ownerId),manager=w.residents.find(r=>r.id===p.managerId);
   if(live(p)&&p.ownerId!=='commons'&&(!owner||owner.status==='dead'||owner.residency==='outside'))cancelProject(w,p,'因产权人死亡或离镇而结束本次施工',true);
+  if(live(p)&&landConstructionError(w,p)&&!p.stock.length&&!Object.values(p.incorporated).some(n=>n!>0))cancelProject(w,p,'有限用地到期，释放未投入施工预留',true);
+  if(live(p)&&landConstructionError(w,p)){p.status='paused';p.reason=landConstructionError(w,p);for(const c of p.workers)endWorker(w,p,c,'released');if(p.grants.some(g=>g.remaining))refundFunds(w,p,'有限用地到期');}
   if(live(p)&&p.ownerId==='commons'&&((p.authorizedUntil??0)<=w.minute||!manager||!capable(w,manager))){
    p.status='paused';p.reason='公共授权到期或原负责人无法履职，等待居民重新表决';
    for(const c of p.workers)endWorker(w,p,c,'released');
@@ -129,11 +135,11 @@ export function advanceConstruction(w:World):void {
  const retained=new Set(state.projects.map(p=>p.id));for(const known of Object.values(state.knownProjects))for(let i=known.length-1;i>=0;i--)if(!retained.has(known[i]))known.splice(i,1);
 }
 function materialsReady(p:ConstructionProject){const s=p.stages[p.stage];return !!s&&(s.startedAt!==null||Object.entries(s.materials).every(([item,n])=>stockCount(p.stock,item)>=n!));}
-function hasMandate(w:World,p:ConstructionProject){return p.ownerId!=='commons'||(p.authorizedUntil??0)>w.minute;}
+function hasMandate(w:World,p:ConstructionProject){return !landConstructionError(w,p)&&(p.ownerId!=='commons'||(p.authorizedUntil??0)>w.minute);}
 function busy(w:World,r:Resident,door:Vec,start:number,end:number):boolean {
  if(educationConflict(w,r.id,start,end))return true;
  const shifts=(w.duties?.shifts??[]).filter(s=>s.workerId===r.id&&['booked','on-duty'].includes(s.status)).map(s=>({start:s.start,end:s.end,buildingId:s.buildingId}));
- for(const c of w.employment?.contracts??[])if(c.status==='active'&&c.workerId===r.id)for(let day=Math.floor(start/DAY)-1;day<=Math.floor(end/DAY)+1;day++)if(day>=c.startDay&&day<c.endDay)shifts.push({start:day*DAY+c.terms.startMinute,end:day*DAY+c.terms.startMinute+c.terms.durationMinutes,buildingId:c.buildingId});
+ for(const c of w.employment?.contracts??[])if(c.status==='active'&&c.workerId===r.id)for(let day=Math.floor(start/DAY)-1;day<=Math.floor(end/DAY)+1;day++)if(day>=c.startDay&&day<c.endDay){const terms=employmentTermsOn(c,day);shifts.push({start:day*DAY+terms.startMinute,end:day*DAY+terms.startMinute+terms.durationMinutes,buildingId:c.buildingId});}
  return shifts.some(s=>{if(start<s.end&&s.start<end)return true;const b=w.buildings.find(b=>b.id===s.buildingId);if(!b)return false;const gap=end<=s.start?s.start-end:start-s.end;if(gap>1440)return false;const path=findPath(w,door,b.door);return path===null||path.length>gap;});
 }
 export function constructionReason(w:World,r:Resident,a:ConstructionAction,working=false):string|null {
@@ -143,8 +149,8 @@ export function constructionReason(w:World,r:Resident,a:ConstructionAction,worki
   if((a.operation==='propose'||a.operation==='convert')&&!mayUseDesignedBuilding(w,r,s.definition))return '尚未亲自查阅此居民设计的图纸';
   if(s.base&&s.ownerId!=='commons'&&s.ownerId!==r.id)return '只有产权人能提出私人扩建';
   if(s.ownerId==='commons'&&r.residency!=='resident')return '公共建设须由成年常住居民提议';
-  if(s.terrain&&s.terrain.tiles.some(t=>distance(r.at,t.at)>16))return '公共地形工程须先实地查看全部邻近施工范围';
-  if(r.inside||distance(r.at,s.door)>16)return '须亲自到选址附近查看地面，不能隔空选地';
+  if(s.terrain&&s.terrain.tiles.some(t=>distance(r.at,t.at)>CONSTRUCTION_INSPECTION_RANGE))return '公共地形工程须先实地查看全部邻近施工范围';
+  if(r.inside||distance(r.at,s.door)>CONSTRUCTION_INSPECTION_RANGE)return '须亲自到选址附近查看地面，不能隔空选地';
   if(!integer(a.wagePerHour,0,60)||!a.prices||Object.keys(a.prices).some(i=>!['wood','stone'].includes(i))||!integer(a.prices.wood,1,100)||!integer(a.prices.stone,1,100))return '施工时报酬须为 0–60 钱，木石采购单价须为 1–100 钱';
   if(a.name!==undefined&&(!a.name.trim()||a.name.length>32))return '工程名称须为 1–32 字';
   if(w.construction.projects.some(p=>p.managerId===r.id&&!closed(p)&&p.status!=='abandoned'))return '本人仍有未结束的工程，请先处理既有安排';
@@ -160,7 +166,7 @@ export function constructionReason(w:World,r:Resident,a:ConstructionAction,worki
   return constructionSiteError(w,p,true);
  }
  if(a.operation==='dismantle'){
-  if(!manager||p.status!=='abandoned'||!hasMandate(w,p)||!integer(a.minutes,1,120))return '只能亲自拆除本人获授权的未完工遗留部分';
+  if(!manager||p.status!=='abandoned'||!(p.ownerId!=='commons'||(p.authorizedUntil??0)>w.minute)||!integer(a.minutes,1,120))return '只能亲自拆除本人获授权的未完工遗留部分';
   const path=findPath(w,r.at,p.door);if(path===null)return '工地目前不可达';
   if(!working&&busy(w,r,p.door,w.minute+path.length,w.minute+path.length+a.minutes))return '拆除与本人已接受的班次或通勤时间冲突';
   return r.health>=45&&r.energy>=10?null:'身体条件不适合拆除';
@@ -188,7 +194,9 @@ export function constructionReason(w:World,r:Resident,a:ConstructionAction,worki
  if(a.operation==='work'){
   if(!p.stages[p.stage]||(a.stage!==undefined&&a.stage!==p.stage))return '这次选择的施工阶段已结束，请另行决定下一阶段';
   if(p.status==='paused')return '工程已经停工，须负责人另行决定复工';
-  if(r.id!==p.ownerId&&!(c?.status==='active'&&c.workerId===r.id))return '须本人为私人产权人，或另行接受施工委托';
+  const wetManager=manager&&p.terrain?.wetFooting===true&&p.stage===0;
+  if(r.id!==p.ownerId&&!wetManager&&!(c?.status==='active'&&c.workerId===r.id))return '须本人为私人产权人，或另行接受施工委托';
+  if(requiresFootingWater(p)&&!footingWater(w,r,a))return '湿压地基首次实做须选本人随身原桶，桶内至少有1份符合所选水质的水';
   if(!integer(a.minutes,1,120)||r.health<45||r.energy<10)return '本次施工须为 1–120 分钟且身体条件适合';
   if(atSite&&!materialsReady(p))return '当前阶段材料尚未备齐，不能虚记劳动';
   const path=findPath(w,r.at,p.door);if(path===null)return '工地目前不可达';
@@ -250,9 +258,15 @@ export function constructionWorkError(w:World,r:Resident,a:ConstructionAction,dt
  }
  const stage=p.stages[p.stage];if(!stage)return '工程阶段不存在';
  if(!materialsReady(p))return '当前阶段的实际材料尚未备齐';
- let entry=p.labor.find(l=>l.workerId===r.id);if(!entry){entry={workerId:r.id,minutes:0,lastAt:-1};p.labor.push(entry);}if(entry.lastAt>=w.minute-1e-9)return null;
+ let entry=p.labor.find(l=>l.workerId===r.id);if(entry&&entry.lastAt>=w.minute-1e-9)return null;
  const minutes=Math.min(dt,stage.minutes-stage.worked,r.activity?.remaining??dt);if(minutes<=0)return null;
  if(busy(w,r,p.door,w.minute-minutes,w.minute))return '本人的既有岗位时段开始，施工不能继续占用该工时';
+ if(requiresFootingWater(p)){
+  const siteError=constructionSiteError(w,p,false);if(siteError)return siteError;
+  const water=footingWater(w,r,a);if(!water)return '原桶中没有约定水质的实际施工用水';
+  useFootingWater(w,r,p,water);
+ }
+ if(!entry){entry={workerId:r.id,minutes:0,lastAt:-1};p.labor.push(entry);}
  if(stage.startedAt===null){
   for(const [item,n]of Object.entries(stage.materials)){let left=n!;for(const lot of p.stock){if(lot.item!==item)continue;const used=Math.min(lot.quantity,left);lot.quantity-=used;left-=used;if(!left)break;}add(p.incorporated,item as Item,n!);}
   p.stock=p.stock.filter(l=>l.quantity>0);stage.startedAt=w.minute-minutes;
@@ -279,13 +293,14 @@ export function completeConstruction(w:World,r:Resident,a:ConstructionAction):st
   const id=`project:${w.id}:${w.construction!.nextSerial++}`,publicProject=s.ownerId==='commons';
   const board=w.buildings.filter(b=>b.ownerId==='commons'&&r.knownBuildings.includes(b.id)).sort((a,b)=>distance(a.door,s.door)-distance(b.door,s.door))[0];
   if(publicProject&&!board)return '须先知道一处可公开议决的公共公告板';
-  const p:ConstructionProject={id,name:a.name?.trim()||(s.base?s.base.name+(s.mode==='conversion'?'改造为'+constructionNames[s.kind]:'扩建'):r.name+'的'+constructionNames[s.kind]),mode:s.mode,ownerId:s.ownerId,managerId:r.id,kind:s.kind,definition:s.definition,ruleVersion:s.ruleVersion,
+  const p:ConstructionProject={id,...(s.landRightId?{landRightId:s.landRightId}:{}),name:a.name?.trim()||(s.base?s.base.name+(s.mode==='conversion'?'改造为'+constructionNames[s.kind]:'扩建'):r.name+'的'+constructionNames[s.kind]),mode:s.mode,ownerId:s.ownerId,managerId:r.id,kind:s.kind,definition:s.definition,ruleVersion:s.ruleVersion,
    ...(s.terrain?{terrain:structuredClone(s.terrain)}:{}),at:s.at,width:s.width,height:s.height,door:s.door,base:s.base?structuredClone(s.base):null,capacity:s.capacity,buildingId:s.base?.id??null,boardId:board?.id??null,
    createdAt:w.minute,updatedAt:w.minute,finishedAt:null,authorizedUntil:null,status:publicProject?'proposed':'planned',reserved:!publicProject,reason:null,
    stages:constructionStages(s.cost,s.minutes).map((stage,i)=>({...stage,name:String((w.definitions[`construction/rules@${s.ruleVersion}`]?.data.stages as string[]|undefined)?.[i]??stage.name)})),stage:0,incorporated:{},stock:[],claims:[],grants:[],account:`escrow:${id}`,wagePerHour:a.wagePerHour!,prices:{...a.prices},spentWages:0,spentSupplies:0,
    applications:[],workers:[],nextWorker:1,labor:[],demolitionMinutes:0,lastDemolitionAt:null};
+  if(p.terrain?.wetFooting){p.stages[0].name='湿压路基';p.stages[0].minutes=wetFootingMinutes(p.stages[0].minutes);}
   w.construction!.projects.push(p);(w.construction!.knownProjects[r.id]??=[]).push(id);
-  tell(w,p,`${r.name}自主提出${p.name}，选址(${p.at.x},${p.at.y})，${p.width}×${p.height}格，${publicProject?'公共用途须另经居民表决，尚未预留土地':'本人登记用地已预留'}；时薪 ${p.wagePerHour} 钱、木材每份 ${p.prices.wood} 钱、石料每份 ${p.prices.stone} 钱。筹资、供料和施工都需各人另行决定。`);
+  tell(w,p,`${r.name}自主提出${p.name}，选址(${p.at.x},${p.at.y})，${p.width}×${p.height}格，${publicProject?'公共用途须另经居民表决，尚未预留土地':'本人登记用地已预留'}；时薪 ${p.wagePerHour} 钱、木材每份 ${p.prices.wood} 钱、石料每份 ${p.prices.stone} 钱。${p.terrain?.wetFooting?`第一阶段选择湿压路基，计划实做${p.stages[0].minutes}分钟。取得授权后首次施工才实耗自有原桶1份水。`:''}筹资、供料和施工都需各人另行决定。`);
  }else{
   const p=get(w,a.projectId)!,c=payableWorker(p,['hire','reject','release'].includes(a.operation)?a.applicantId:r.id);
   if(a.operation==='fund'){transfer(w,`resident:${r.id}`,p.account,a.amount!,'居民自主工程资助',ref);grant(p,`resident:${r.id}`,a.amount!);tell(w,p,`${r.name}自愿为${p.name}投入 ${a.amount} 钱，未用部分结束时退回，资助不取得产权或他人的劳动承诺。`,[r.id]);}

@@ -1,9 +1,20 @@
+import {festivalCustomChoices} from '../world/festival-customs.js';
 import {cultureDefinition} from '../world/process-definitions.js';
-import {cultureSeats} from '../world/culture.js';
+import {cultureSeats,festivalRepeats} from '../world/culture.js';
 import type {FormalOpportunity,Resident,World} from '../shared/types.js';import type {CultureAction,CultureKind} from '../shared/culture.js';import {cultureReason,cultureNames} from '../world/culture.js';import {coLocated} from '../world/proximity.js';import {deathProof} from '../world/knowledge.js';import {distance} from '../world/navigation.js';import {goods,itemKeys,itemLabels} from '../shared/items.js';
 export function cultureOpportunities(w:World,r:Resident):FormalOpportunity[]{const rules=cultureDefinition(w).rules,result:FormalOpportunity[]=[],add=(id:string,label:string,a:CultureAction)=>{if(!cultureReason(w,r,a))result.push({id:'culture.'+id,label,action:a});};
+ festivalCustomChoices(w,r,add);
+ for(const {source} of festivalRepeats(w,r).slice(0,3)){
+  const building=w.buildings.find(b=>b.id===source.buildingId)!;
+  add('repeat.'+source.id,'依据真实旧节庆“'+source.name+'”，在'+building.name+'另行筹办。可填写新名称和时段，宾客须分别答复、实际到场。',
+   {type:'culture',operation:'propose',kind:'festival',buildingId:building.id,repeatOf:source.id,name:source.name,
+    startsIn:Math.max(rules.minimumLead,Math.min(rules.maximumLead,240)),
+    windowMinutes:Math.max(rules.minimumWindow,Math.min(rules.maximumWindow,120)),capacity:Math.min(source.capacity,cultureSeats(w,building).length)});
+ }
  for(const b of w.buildings.filter(b=>r.knownBuildings.includes(b.id)&&distance(r.at,b.door)<=8))for(const kind of ['festival','wedding','memorial'] as CultureKind[]){const subjects=kind==='festival'?[undefined]:kind==='wedding'?r.relations.filter(t=>t.partner==='married').map(t=>t.targetId):w.residents.filter(p=>!!deathProof(w,r,p.id)).slice(0,3).map(p=>p.id);for(const id of subjects)add('propose.'+kind+'.'+b.id+'.'+(id??'own'),`在${b.name}由本人筹办${cultureNames[kind]}${id?'，有关人物'+w.residents.find(p=>p.id===id)?.name:''}，填写name名称1–40字、startsIn提前${rules.minimumLead}–${rules.maximumLead}分钟、windowMinutes窗口${rules.minimumWindow}–${rules.maximumWindow}、capacity容量2–54。实际布置需本人${rules.preparationMinutes}分钟和${Object.entries(rules.cost[kind]).map(([i,n])=>n+itemLabels[i as keyof typeof itemLabels]).join('、')}，他人仍须另行同意和实际出席`,{type:'culture',operation:'propose',kind,buildingId:b.id,targetId:id,name:'本人准备筹办的活动',startsIn:Math.max(rules.minimumLead,Math.min(rules.maximumLead,240)),windowMinutes:Math.max(rules.minimumWindow,Math.min(rules.maximumWindow,120)),capacity:Math.min(8,cultureSeats(w,b).length)});}
  for(const e of w.culture?.events??[]){
+  if(e.repeat)add('decline.'+e.id,'本人谢绝这一次重办的“'+e.name+'”',{type:'culture',operation:'declineInvite',eventId:e.id});
+  if(e.sponsorship)add('sponsored.'+e.id,'将本人实际餐食依议案价格每份'+e.sponsorship.unitPrice+'钱交给本场聚会，填写quantity（1–20）',{type:'culture',operation:'supplySponsored',eventId:e.id,quantity:1,receiptId:e.sponsorship.proposalId+':'+e.sponsorship.delivered});
   for(const accept of [true,false])add('cohost.'+e.id+'.'+accept,`本人${accept?'同意':'拒绝'}与现有伴侣共同主办“${e.name}”；这不等于已经举行婚礼`,{type:'culture',operation:'cohost',eventId:e.id,accept});
   add('rsvp.'+e.id,`本人独立接受“${e.name}”的时段${e.start}–${e.end}，是否实际到场与临时缺席仍另行记载，可自行撤回`,{type:'culture',operation:'rsvp',eventId:e.id});
   add('withdraw.'+e.id,`本人撤回参加“${e.name}”，自己安排由此涉及的工作或照护；没有自动代班`,{type:'culture',operation:'withdraw',eventId:e.id});

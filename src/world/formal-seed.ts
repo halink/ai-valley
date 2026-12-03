@@ -1,12 +1,21 @@
+import {seedWildIntake} from './wild-intake.js';
+import {initializeRooms} from './rooms.js';
+import {initializeProduction} from './production.js';
+import {initializeWaterSupply} from './water-supply.js';
+import {initializeFrontierSeasons} from './frontier-seasons.js';
 import type {Building, BuildingKind, ContentDefinition, Relation, Resident, Vec, World} from '../shared/types.js';
 import {emitEvent} from './events.js';
+import {foundingStationHouse} from '../shared/station-house.js';
 import {createFormalGeography,createFrontierGeography} from './formal-geography.js';
+import {createGardenGeography} from './frontier-garden-geography.js';
+import {enableJointTitles} from './joint-titles.js';
 import {foundingHouseholds, type Founder, type HouseholdKind} from './founders.js';
 import {initializeFrontierHazards} from './frontier-hazards.js';
 import {seedFrontierLivelihood} from './frontier-livelihood.js';
+import {initializeFood} from './food.js';
 import {distance, walkable} from './navigation.js';
 import {startingDefinitions} from './starting-content.js';
-import {DAY, YEAR, FORMAL_DAY_MINUTES} from './time.js';
+import {DAY, YEAR, FORMAL_DAY_MINUTES,ageYears} from './time.js';
 
 const dawn = 8 * 60;
 const hair = [0x462b1e, 0x3f2925, 0x594531, 0x944e21, 0x443442, 0x3f3434];
@@ -48,7 +57,9 @@ function createFounder(world:World, person:Founder, house:number, member:number,
   const skills:Resident['skills'] = {farming:0,building:0,care:0};
   if (skilled) skills[experience] = 1 + (index % 3);
   const inventory = world.scenario==='frontier'?{
-    berry:2+index%2,meal:1,turnip:2,water:4,
+    // 166–178 nutrition per person covers three days at 54.72/day. All of it is
+    // directly edible, including children's portions; no future harvest is counted.
+    berry:2+index%2,meal:1,turnip:5,water:4,
     ...(age>=18?{wood:experience==='building'?8:2,stone:experience==='building'?4:1,seed:experience==='farming'?6:3}:{}),
     ...(index===3?{medicine:1}:{}),
   }:{
@@ -81,7 +92,7 @@ function recordHousehold(world:World, home:Building, members:Resident[], kind:Ho
   }
   function parentOf(adult:Resident,child:Resident) {
     child.parents.push(adult.id);
-    if (world.minute - child.bornAt < 18*YEAR) child.guardianIds.push(adult.id);
+    if (ageYears(child.bornAt,world.minute)<18) child.guardianIds.push(adult.id);
     connect(adult,child,{kin:'child'}); connect(child,adult,{kin:'parent'});
     relationships.push(`${adult.name}是${child.name}的家长`);
   }
@@ -111,20 +122,39 @@ export function createFormalWorld(seed=5401):World {
   return createSettlement(seed,createFormalGeography(seed),false);
 }
 
-export function createFrontierWorld(seed=5401):World {
-  const geography=createFrontierGeography(seed);
-  const world=createSettlement(seed,geography,true);
+export function createPlayableFrontierWorld(seed=5401,id?:string):World {
+ const w=createFrontierWorld(seed,id);
+ w.stationHouse=foundingStationHouse(w.minute);
+ initializeRooms(w);initializeProduction(w);initializeWaterSupply(w);initializeFrontierSeasons(w);seedWildIntake(w);enableJointTitles(w);return w;
+}
+
+export function createFrontierWorld(seed=5401,worldId?:string):World {
+  return createFrontierSettlement(seed,createGardenGeography(seed),worldId??`valley-formal-garden-${seed}`);
+}
+
+/** Historical 640×480 opening used by the old atlas and fixed acceptance protocols. */
+export function createLegacyFrontierWorld(seed=5401,worldId?:string):World {
+  return createFrontierSettlement(seed,createFrontierGeography(seed),worldId);
+}
+
+function createFrontierSettlement(seed:number,geography:ReturnType<typeof createFrontierGeography>&{homeWells?:readonly string[]},worldId?:string):World {
+  const world=createSettlement(seed,geography,true,worldId);
+  const homes=world.buildings.filter(b=>b.kind==='home');
   for(const resident of world.residents){
     resident.knownBuildings.push('frontier-hall');
     if(resident.id==='founder-1-1')resident.knownBuildings.push('frontier-barn');
-    resident.knownResources.push(geography.wellId);
+    const homeIndex=homes.findIndex(home=>home.id===resident.homeId);
+    resident.knownResources.push(geography.homeWells?.[homeIndex]??geography.wellId);
   }
   seedFrontierLivelihood(world,{barnId:'frontier-barn',pasture:geography.pasture,shore:geography.fishingShore,fisherId:'founder-3-2'});
   initializeFrontierHazards(world);
+  // Date the finite provisions at arrival, not at the first action or a later load.
+  // Loaded worlds never pass through this constructor and receive no extra food.
+  initializeFood(world);
   return world;
 }
 
-function createSettlement(seed:number,geography:ReturnType<typeof createFormalGeography>,frontier:boolean):World {
+function createSettlement(seed:number,geography:ReturnType<typeof createFormalGeography>,frontier:boolean,worldId?:string):World {
   const {homeSites,buildSites,plots} = geography;
   const households=frontier?foundingHouseholds.slice(0,3):foundingHouseholds;
   if (homeSites.length!==households.length || buildSites.length!==homeSites.length || plots.length!==homeSites.length) {
@@ -149,7 +179,7 @@ function createSettlement(seed:number,geography:ReturnType<typeof createFormalGe
     definitions[`building/${site.kind}@1`],site.name,site.id??`commons-${site.kind}-${index+1}`,site.kind,site.at,site.ownerId??'commons',
   ));
   const world:World = {
-    schemaVersion:1,id:frontier?`valley-formal-frontier-${seed}`:`valley-formal-${seed}`,seed,mode:'formal',
+    schemaVersion:1,id:worldId??(frontier?`valley-formal-frontier-${seed}`:`valley-formal-${seed}`),seed,mode:'formal',
     ...(frontier?{scenario:'frontier' as const}:{}),minute:dawn,revision:0,lastWallAt:0,
     clock:{paused:true,reason:'正在等待居民获得首次自主决策机会',realMinutesPerDay:FORMAL_DAY_MINUTES},weather:'sun',
     map:geography.map,resources:geography.resources,buildings:[...homes,...facilities],
