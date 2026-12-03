@@ -1,4 +1,6 @@
+import {leasedField} from '../shared/parcel-leases.js';
 import {recordWildlifeExit} from './wildlife-population.js';
+import {evacuationEdge,evacuationReason,recordAnimalEscape,finishAbandonedEscape} from './livestock-evacuation.js';
 import {pastureOperations,pastureTarget,workPasture,completePasture,advancePastureProjects,pastureAdmissionError} from './pasture-projects.js';
 import {currentPremisesLease,premisesWorkReason} from '../shared/premises.js';
 import {hasReceipt} from './receipts.js';
@@ -27,8 +29,9 @@ import {educationConflict} from './education.js';
 import {employmentConflict} from './employment.js';
 import {ageYears,calendar,DAY,YEAR} from './time.js';
 import {emitEvent} from './events.js';
-import {animalNames,animalProducts,recordLivestockDeath,livestockShareBreedingPlace} from './livestock-life.js';
+import {barnCapacity,barnOccupancy,animalNames,animalProducts,recordLivestockDeath,livestockShareBreedingPlace} from './livestock-life.js';
 import {recordLivestockNourishment} from './frontier-nutrients.js';
+import {advanceBarnFeed,barnFeedReason,completeBarnFeed} from './barn-feed.js';
 
 const whole=(v:unknown,a=1,b=120):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=a&&v<=b;
 const eligible=(w:World,r:Resident,a:IndustryAction)=>r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress&&ageYears(r.bornAt,w.minute)>=(w.scenario==='frontier'&&a.operation==='shoreRest'?6:w.scenario==='frontier'&&(a.operation==='fish'||a.operation==='equip'&&a.tool==='rod')?13:18);
@@ -36,11 +39,8 @@ const has=(bag:Inventory,cost:Inventory)=>Object.entries(cost).every(([i,n])=>(b
 const change=(bag:Inventory,values:Inventory,sign=1)=>{for(const [i,n]of Object.entries(values))bag[i as Item]=(bag[i as Item]??0)+sign*n!;};
 const building=(w:World,id?:string)=>w.buildings.find(b=>b.id===id);
 const use=(r:Resident,b:Building)=>b.condition>0&&(b.ownerId==='commons'||b.ownerId===r.id||b.residents.includes(r.id));
-export {animalNames} from './livestock-life.js';
-export const barnCapacity=(b:Building)=>Math.max(4,Math.floor(b.width*b.height/8));
+export {barnCapacity,animalNames} from './livestock-life.js';
 const toolFor=(w:World,r:Resident,kind?:ToolKind)=>w.industry?.tools.find(t=>t.ownerId===r.id&&t.kind===kind&&!t.location&&t.durability>0);
-/** A living mother reserves both herself and her unborn offspring in her home and destination barns. */
-const barnOccupancy=(w:World,id:string,except?:string)=>w.industry!.animals.filter(a=>a.id!==except&&a.status==='alive'&&(a.barnId===id||a.destinationId===id)).reduce((n,a)=>n+1+(a.pregnancy?1:0),0);
 const name=(w:World,id:string)=>w.residents.find(r=>r.id===id)?.name??'原居民';
 function fact(w:World,r:Resident,text:string,at=r.at,animalIds?:string[]){return emitEvent(w,{kind:'production',actors:[r.id],place:{...at},text,...(animalIds?{animalIds}:{})});}
 export function initializeIndustry(w:World){
@@ -62,6 +62,11 @@ function tameableDuck(w:World,id?:string){
 export function industryTarget(w:World,r:Resident,a:IndustryAction,completed=false,validationAt=w.minute,readOnly=false):{target:Vec;duration:number;adjacent?:boolean;error?:string}{
  const fail=(error:string)=>({target:r.at,duration:0,error});if(!w.industry||!eligible(w,r,a))return fail('本人年龄或能力不适合这项活动');
  if(pastureOperations.has(a.operation)){const t=pastureTarget(w,r,a);const error=t.error??workConflict(w,r,t.target,t.duration);return error?fail(error):t;}
+ if(a.operation==='stockBarnFeed'){
+  const barn=building(w,a.buildingId),error=barnFeedReason(w,r,a,barn);if(error)return fail(error);
+  const target={...barn!.door},duration=10,conflict=workConflict(w,r,target,duration,barn);
+  return conflict?fail(conflict):{target,duration};
+ }
  if(w.scenario!=='frontier'&&(a.tool==='spear'||a.recipeId==='spear'||a.recipeId==='gameMeal'))return fail('此处还没有开拓聚落的打猎活动');
  let at:Vec={...r.at},duration=30,adjacent=false;const b=building(w,a.buildingId),instance=a.toolId?w.industry.tools.find(t=>t.id===a.toolId):a.treeId?w.industry.trees.find(t=>t.id===a.treeId):a.animalId?w.industry.animals.find(t=>t.id===a.animalId):a.mineId?w.industry.mines.find(t=>t.id===a.mineId):['upgrade','repairTool'].includes(a.operation)?w.industry.tools.find(t=>t.ownerId===r.id&&!t.location&&t.kind===a.tool):null;const selected=industryDefinition(w,instance?.definition??a.processDefinition);a.processDefinition=selected.definition;const rules=selected.rules;duration=rules.animalWorkMinutes;
  const permissionAt=completed?w.minute-(a.operation==='repairTool'?rules.repairMinutes:a.operation==='upgrade'?rules.upgradeMinutes:0):validationAt;
@@ -98,6 +103,7 @@ export function industryTarget(w:World,r:Resident,a:IndustryAction,completed=fal
  }else if(['plantTree','tendTree','harvestFruit','cutTree'].includes(a.operation)){
   const p=w.plots.find(p=>p.id===a.plotId),t=w.industry.trees.find(t=>t.id===a.treeId&&t.status!=='cut');
   if(a.operation==='plantTree'){
+   if(leasedField(w,a.plotId))return fail('原租契仅授权短期田作，不能栽永久果树');
    if(!p||p.ownerId!==r.id||p.crop||w.industry.trees.some(t=>t.plotId===p.id&&t.status!=='cut')||!has(r.inventory,{sapling:1,water:1}))return fail('须本人空田、果树苗和清水，不能覆盖现有作物');at={...p.at};duration=rules.treePlantMinutes;
   }else{
    if(!t||t.ownerId!==r.id)return fail('没有这株果树的本人产权');at={...t.at};duration=a.operation==='cutTree'?rules.treeCutMinutes:rules.treeTendMinutes;
@@ -128,6 +134,7 @@ export function industryTarget(w:World,r:Resident,a:IndustryAction,completed=fal
     if(!livestockShareBreedingPlace(w,animal,sire))return fail('繁育须双方实际同在原畜舍，或同一处场内相通的牧场；护送途中不能繁育');
    }
    if(a.operation==='moveAnimal'){
+    const evacuation=evacuationReason(w,r,a);if(evacuation)return fail(evacuation);
     const source=animal.at??building(w,animal.barnId)?.door;
     if(!source||!use(r,barn))return fail('没有合法畜舍或可接近的动物位置');
     let destination=barn.door;
@@ -139,7 +146,7 @@ export function industryTarget(w:World,r:Resident,a:IndustryAction,completed=fal
      a.at={...free};destination=a.at;
     }else if(barn.id===animal.barnId&&!animal.at)return fail('动物已经在本人畜舍内');
     if(barn.id!==animal.barnId&&barnOccupancy(w,barn.id,animal.id)+1+(animal.pregnancy?1:0)>barnCapacity(barn))return fail('新畜舍没有空位');
-    if(findPath(w,source,destination)===null)return fail('没有实际通往动物目的地的路线');
+    if(findPath(w,source,destination,false,Infinity,a.evacuation?evacuationEdge(w,a.evacuation.disasterId):undefined)===null)return fail('没有实际通往动物目的地的路线');
     at={...(a.phase==='delivery'?destination:source)};duration=15;
    }
   }
@@ -213,7 +220,8 @@ function completeIndustryAtomic(w:World,r:Resident,a:IndustryAction):string|null
  if(pastureOperations.has(a.operation)){const error=completePasture(w,r,a);if(!error)w.processed.push(mark);return error;}
  const route=industryTarget(w,r,a,true);if(route.error)return route.error;if(route.adjacent?distance(r.at,route.target)>1:!same(r.at,route.target))return '须亲自到达实际工作位置';
  const rules=industryDefinition(w,a.processDefinition).rules;const state=w.industry!,b=building(w,a.buildingId),t=state.trees.find(t=>t.id===a.treeId),n=state.animals.find(n=>n.id===a.animalId),m=state.mines.find(m=>m.id===a.mineId);
- if(a.operation==='install'){const installation=stationDefinition(w,a.station!,a.stationDefinition)!;change(r.inventory,installation.cost,-1);state.stations.push({id:'station:'+state.nextSerial++,buildingId:b!.id,kind:a.station!,installedAt:w.minute,installedCost:structuredClone(installation.cost),definition:installation.definition,uninstallMinutes:installation.uninstallMinutes,salvageFraction:installation.salvageFraction,removalWorked:0});fact(w,r,`${r.name}用实际材料在${b!.name}安装了${stationNames[a.station!]}。`);}
+ if(a.operation==='stockBarnFeed'){const problem=completeBarnFeed(w,r,b!,a.feedQuantity!);if(problem)return problem;}
+ else if(a.operation==='install'){const installation=stationDefinition(w,a.station!,a.stationDefinition)!;change(r.inventory,installation.cost,-1);state.stations.push({id:'station:'+state.nextSerial++,buildingId:b!.id,kind:a.station!,installedAt:w.minute,installedCost:structuredClone(installation.cost),definition:installation.definition,uninstallMinutes:installation.uninstallMinutes,salvageFraction:installation.salvageFraction,removalWorked:0});fact(w,r,`${r.name}用实际材料在${b!.name}安装了${stationNames[a.station!]}。`);}
  else if(a.operation==='uninstall'&&b!.ownerId==='commons'){const problem=finishFixtureRemoval(w,r,a);if(problem)return problem;}
  else if(a.operation==='uninstall'){const fixture=state.stations.find(s=>s.buildingId===b!.id&&s.kind===a.station)!,cost=fixture.installedCost??stationCosts[a.station!];state.stations=state.stations.filter(s=>!(s.buildingId===b!.id&&s.kind===a.station));for(const [item,n]of Object.entries(cost))change(r.inventory,{[item]:Math.floor(n!*(fixture.salvageFraction??.5))});fact(w,r,`${r.name}亲自拆卸自有场所的${stationNames[a.station!]}，回收一半实际安装木石，原设备不再可用。`);}
  else if(a.operation==='collectTool'){const t=state.tools.find(t=>t.id===a.toolId)!;if(!t.location||!atEstateLocation(r,t.location))return '须本人走到工具实际封存位置';t.location=null;fact(w,r,`${r.name}亲自领取并带上原址封存的本人工具，保留原等级与磨损。`);}
@@ -257,11 +265,12 @@ function completeIndustryAtomic(w:World,r:Resident,a:IndustryAction):string|null
    if(!r.activity||r.activity.action!==a)return '护送需要本人实际执行的移动安排';
    if(n!.inside&&r.inside!==n!.inside)return '须进入动物所在室内亲自接出';
    if(n!.roomAt&&r.roomAt&&distance(n!.roomAt,r.roomAt)>1)return '须亲自走到动物身边';
-   const path=findPath(w,r.at,destination);if(path===null)return '护送路线已阻断';
+   const path=findPath(w,r.at,destination,false,Infinity,a.evacuation?evacuationEdge(w,a.evacuation.disasterId):undefined);if(path===null)return '护送路线已阻断';
    if(r.inside&&(a.pastureId||r.inside!==b!.id||path.length)){const exitError=roomExitReason(w,r);if(exitError)return exitError;}
    n!.carrierId=r.id;n!.at={...r.at};n!.inside=r.inside;n!.roomAt=r.roomAt?{...r.roomAt}:null;n!.destinationId=b!.id;
    delete n!.pastureId;
    a.phase='delivery';r.activity.path=path;r.activity.target={...destination};r.activity.remaining=15;r.activity.travelProgress=0;const exitError=prepareRoomExit(w,r);if(exitError)return exitError;
+   if(a.evacuation){recordAnimalEscape(w,r,a,'pickup','接起'+animalNames[n!.kind]+'前往'+label+'。');return null;}
    fact(w,r,`${r.name}实际接出自有${animalNames[n!.kind]}，开始护送到${label}。`,r.at,[n!.id]);return null;
   }
   if(n!.carrierId!==r.id||r.inside!==(a.pastureId?null:b!.id))return '没有本人实际护送并送入指定地点的动物';
@@ -269,7 +278,8 @@ function completeIndustryAtomic(w:World,r:Resident,a:IndustryAction):string|null
   n!.barnId=b!.id;n!.carrierId=null;delete n!.roomAt;n!.destinationId=null;
   if(a.pastureId){n!.at={...destination};n!.inside=null;n!.pastureId=a.pastureId;}
   else{delete n!.at;delete n!.inside;}
-  fact(w,r,`${r.name}沿实际路线把自有${animalNames[n!.kind]}送到${label}。`,r.at,[n!.id]);
+  if(a.evacuation)recordAnimalEscape(w,r,a,'delivered',animalNames[n!.kind]+'抵达'+label+'，原所有人不变。');
+  else fact(w,r,`${r.name}沿实际路线把自有${animalNames[n!.kind]}送到${label}。`,r.at,[n!.id]);
  }
  else if(['plantHouse','tendHouse','harvestHouse'].includes(a.operation)){
   let bed=state.beds.find(p=>p.buildingId===b!.id&&p.index===a.bed);if(!bed){bed={id:`bed:${b!.id}:${a.bed}`,buildingId:b!.id,index:a.bed!,crop:null};state.beds.push(bed);}
@@ -306,6 +316,7 @@ export function advanceIndustry(w:World){
  initializeIndustry(w);advanceFixtureRemoval(w);const s=w.industry;if(!s)return;const day=Math.floor(w.minute/DAY),season=calendar(w.minute).season;
  advancePastureProjects(w);advancePastures(w);
  for(const n of s.animals)if(n.status==='alive'&&n.pen===undefined)n.pen=nextAnimalPen(w,n.barnId);
+ const fed=advanceBarnFeed(w);
  for(const tree of s.trees){const rules=industryDefinition(w,tree.definition).rules;const dt=Math.max(0,w.minute-tree.lastMinute);tree.lastMinute=w.minute;if(tree.status==='cut')continue;const wet=tree.lastWateredDay===day||w.weather==='rain';if(wet&&tree.status==='growing'){tree.growth+=dt;if(tree.growth>=rules.treeGrowthDays*DAY)tree.status='mature';}if(tree.status==='mature'&&season!=='winter'&&wet&&tree.fruit<rules.treeMaximumFruit){tree.fruitProgress+=dt;const fruit=Math.min(rules.treeMaximumFruit-tree.fruit,Math.floor(tree.fruitProgress/(rules.treeFruitDays*DAY)));if(fruit){try{foodTransaction(w,()=>{tree.fruit+=fruit;recordNaturalFoodFlow(w,{type:'source_added',action:'fruit_growth',at:w.minute,ownerId:tree.ownerId,sourceId:tree.id,container:'orchard-stock:'+tree.id,definition:industryDefinition(w,tree.definition).definition,output:{fruit}});});}finally{finishFoodFlowAction(w);}}tree.fruitProgress-=fruit*rules.treeFruitDays*DAY;}}
  for(const n of s.animals){
   const rules=industryDefinition(w,n.definition).rules,dt=Math.max(0,w.minute-n.lastMinute);
@@ -323,9 +334,11 @@ export function advanceIndustry(w:World){
    const sheltered=!!barn&&barn.condition>0&&(n.inside===barn.id||!n.at);
    n.energy=Math.max(0,Math.min(100,(n.energy??85)+dt*(sheltered?.076:-.025)));
    const at=n.at??barn?.door;
-   if(carrier)n.activity={kind:'transport',reason:'主人正在实际护送',target:building(w,n.destinationId??undefined)?.door,targetId:carrier.id};
-   else if(n.thirst>72||n.hunger>72)n.activity={kind:n.thirst>72?'drink':'forage',reason:n.thirst>72?'口渴，等待可接触的清水':'饥饿，等待送来的饲料',target:at};
-   else n.activity={kind:sheltered?'shelter':'roam',reason:sheltered?'在可用畜舍休息':'停在户外，等待接回牧场或畜舍',target:at};
+   if(!fed?.has(n.id)){
+    if(carrier)n.activity={kind:'transport',reason:'主人正在实际护送',target:building(w,n.destinationId??undefined)?.door,targetId:carrier.id};
+    else if(n.thirst>72||n.hunger>72)n.activity={kind:n.thirst>72?'drink':'forage',reason:n.thirst>72?'口渴，等待可接触的清水':'饥饿，等待送来的饲料',target:at};
+    else n.activity={kind:sheltered?'shelter':'roam',reason:sheltered?'在可用畜舍休息':'停在户外，等待接回牧场或畜舍',target:at};
+   }
   }
   if(n.hunger<rules.animalProductThreshold&&n.thirst<rules.animalProductThreshold&&w.minute-n.bornAt>=rules.animalAdultDays*DAY&&n.product<rules.animalMaximumProduct&&(n.kind==='sheep'||n.sex==='female')&&(n.kind!=='cow'||(n.lactatesUntil??0)>w.minute)){n.progress+=dt;const interval=rules[`${n.kind}ProductDays`]*DAY;const amount=Math.min(rules.animalMaximumProduct-n.product,Math.floor(n.progress/interval));if(amount){try{foodTransaction(w,()=>{n.product+=amount;if(n.kind!=='sheep')recordNaturalFoodFlow(w,{type:'source_added',action:'animal_product',at:w.minute,ownerId:n.ownerId,sourceId:n.id,species:n.kind,container:'animal-stock:'+n.id,definition:industryDefinition(w,n.definition).definition,output:{[animalProducts[n.kind]]:amount}});});}finally{finishFoodFlowAction(w);}}n.progress-=amount*interval;}
   if(n.pregnancy&&n.pregnancy.dueAt<=w.minute){
@@ -368,4 +381,4 @@ export function completeIndustry(w:World,r:Resident,a:IndustryAction):string|nul
 export function nextAnimalPen(w:World,barnId:string){const taken=new Set<number>();for(const n of w.industry?.animals??[])if(n.barnId===barnId&&n.status==='alive'&&n.pen!==undefined)taken.add(n.pen);let i=0;while(taken.has(i))i++;return i;}
 
 /** A failed escort leaves the animal at its last actual position, without returning it by teleport. */
-export function syncAnimalTransport(w:World){for(const n of w.industry?.animals??[]){if(!n.carrierId)continue;const r=w.residents.find(r=>r.id===n.carrierId);if(!r||r.status!=='alive'||r.activity?.action.type!=='industry'||r.activity.action.operation!=='moveAnimal'||r.activity.action.animalId!==n.id){n.carrierId=null;n.destinationId=null;continue;}n.at={...r.at};n.inside=r.inside;n.roomAt=r.roomAt?{...r.roomAt}:null;}}
+export function syncAnimalTransport(w:World){for(const n of w.industry?.animals??[]){if(!n.carrierId){if(n.evacuation)finishAbandonedEscape(w,n);continue;}const r=w.residents.find(r=>r.id===n.carrierId);if(!r||r.status!=='alive'||r.activity?.action.type!=='industry'||r.activity.action.operation!=='moveAnimal'||r.activity.action.animalId!==n.id){finishAbandonedEscape(w,n);n.carrierId=null;n.destinationId=null;continue;}n.at={...r.at};n.inside=r.inside;n.roomAt=r.roomAt?{...r.roomAt}:null;}}

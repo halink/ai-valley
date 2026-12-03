@@ -4,6 +4,7 @@ const Craft = preload("res://valley_craft.gd")
 const Snapshot = preload("res://snapshot.gd")
 const PINE = preload("res://art/pine-needles-v1.png")
 const BROADLEAF = preload("res://art/broadleaf-v1.png")
+const FOLIAGE_SHADER = preload("res://art/foliage_sway.gdshader")
 const ALPHA_CUTOFF := .42
 
 var craft: Craft
@@ -11,6 +12,8 @@ var facing: Basis
 var leaf_materials := {}
 var leaf_images := {}
 var leaf_plane := QuadMesh.new()
+var wind_phase := 0.0
+var wind_strength := 0.022
 
 func _init(palette: Craft, camera_boom: Vector3) -> void:
 	craft = palette
@@ -262,19 +265,24 @@ func _deciduous(root: Node3D, at: Vector3, size: float, seed: int) -> void:
 		_crown(root, end + Vector3.UP * .22 * size, (1.65 + i * .07) * size, (1.06 - i * .07) * size,
 			BROADLEAF, tint, cos(angle) * .16, i % 2 == 1)
 
+func update_wind(phase: float, strength: float) -> void:
+	wind_phase = phase
+	wind_strength = strength
+	for material: ShaderMaterial in leaf_materials.values():
+		material.set_shader_parameter("wind_phase", wind_phase)
+		material.set_shader_parameter("wind_strength", wind_strength)
+
 func _crown(root: Node3D, at: Vector3, width: float, height: float, leaves: Texture2D, tint: String, tilt: float, mirrored: bool) -> void:
 	var key := [leaves, tint, mirrored]
 	if not leaf_materials.has(key):
-		var material := StandardMaterial3D.new()
-		material.albedo_texture = leaves
-		material.albedo_color = Color(tint)
-		material.roughness = 1
-		material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		material.alpha_scissor_threshold = ALPHA_CUTOFF
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		material.uv1_scale.x = -1.0 if mirrored else 1.0
-		material.uv1_offset.x = 1.0 if mirrored else 0.0
+		var material := ShaderMaterial.new()
+		material.shader = FOLIAGE_SHADER
+		material.set_shader_parameter("leaf_texture", leaves)
+		material.set_shader_parameter("tint", Color(tint))
+		material.set_shader_parameter("alpha_cutoff", ALPHA_CUTOFF)
+		material.set_shader_parameter("mirrored", mirrored)
+		material.set_shader_parameter("wind_phase", wind_phase)
+		material.set_shader_parameter("wind_strength", wind_strength)
 		leaf_materials[key] = material
 	if not leaf_images.has(leaves):
 		var pixels := leaves.get_image()
@@ -283,7 +291,7 @@ func _crown(root: Node3D, at: Vector3, width: float, height: float, leaves: Text
 	var item := craft.mesh(root, leaf_plane, at, leaf_materials[key])
 	item.transform.basis = (facing * Basis(Vector3.BACK, tilt)).scaled_local(Vector3(width, height, 1))
 	item.set_meta("foliage_pixels", leaf_images[leaves])
-	item.set_meta("foliage_mirror", leaf_materials[key].uv1_scale.x < 0)
+	item.set_meta("foliage_mirror", mirrored)
 
 # Transparent leaf gaps must not occlude a wall or a resident in the CPU picker.
 static func visible_texel(item: MeshInstance3D, point: Vector3) -> bool:
@@ -349,12 +357,16 @@ func berry_bush(root: Node3D, at: Vector3, amount: float) -> void:
 		craft.orb(root, point, Vector3(.13, .14, .13), craft.mat("a64e40"))
 		craft.orb(root, point + Vector3(-.04, .026, .01), Vector3(.10, .11, .10), craft.mat("b96a4c"))
 
-func garden(root: Node3D, at: Vector3, wet: bool, growth: float, planned := false, cultivar := "") -> void:
+func garden(root: Node3D, at: Vector3, wet: bool, growth: float, planned := false, cultivar := "", spirit_blessed := false) -> void:
 	var soil_material := craft.painted.get_material("wet_soil" if wet else "soil")
 	var soil_height := .092 if planned else .132
 	var soil := PlaneMesh.new()
 	soil.size = Vector2(1.88, 1.88)
 	craft.mesh(root, soil, at + Vector3.UP * soil_height, soil_material)
+	if spirit_blessed:
+		var dew := craft.mat("86b0a6")
+		for corner: Vector2 in [Vector2(-.74, -.72), Vector2(.74, -.70), Vector2(-.72, .74), Vector2(.73, .72)]:
+			craft.orb(root, at + Vector3(corner.x, soil_height + .022, corner.y), Vector3(.10, .034, .10), dew)
 	if planned:
 		_stone_edging(root, at)
 		for row in [-.55, 0.0, .55]:
@@ -391,14 +403,34 @@ func _stone_edging(root: Node3D, at: Vector3) -> void:
 			craft.stone(root, at + Vector3(side, .072, corner), Vector3(.27, .155, .27), slate[0], 3)
 
 # Real resource sites, distinct from non-interactive landscape decoration.
-func resource_tree(root: Node3D, at: Vector3, amount: float) -> void:
+func resource_tree(root: Node3D, at: Vector3, amount: float, max_amount := 12.0) -> void:
 	var bark := craft.painted.get_material("timber")
+	var seed := int(at.x * 13 + at.z * 7)
 	if amount > 0:
-		_deciduous(root, at, .50, int(at.x * 13 + at.z * 7))
+		var ratio := clampf(amount / maxf(1.0, max_amount), 0.15, 1.0)
+		var size := lerpf(0.46, 0.66, ratio)
+		var elbow := at + Vector3(.12, 1.28, -.14) * size
+		craft.rod(root, at - Vector3.UP * .06, elbow, .18 * size, .66, bark)
+		var bough_count := 4 if ratio >= 0.65 else (3 if ratio >= 0.35 else 2)
+		var tints := ["8b9e6c", "a3b07c", "7b9267", "b4be8a"]
+		for i in range(bough_count):
+			var angle := seed * .27 + i * 2.25
+			var end := at + Vector3(cos(angle) * .54, 1.88 + i * .20, sin(angle) * .56) * size
+			craft.rod(root, elbow, end, .082 * size, .44, bark)
+			_crown(root, end + Vector3.UP * .20 * size, (1.58 + i * .07) * size, (0.98 - i * .06) * size,
+				BROADLEAF, tints[i % tints.size()], cos(angle) * .16, i % 2 == 1)
+		if ratio < 0.72:
+			# Subtle freshly trimmed lower stub reflecting real partial wood harvest.
+			craft.rod(root, at + Vector3(-.10, .38 * size, .08), at + Vector3(-.24, .46 * size, .14), .055, .88, bark, 7)
+			craft.orb(root, at + Vector3(-.24, .46 * size, .14), Vector3(.085, .075, .085), craft.mat("c9ad7d"))
+		craft.stone(root, at + Vector3(-.26, .06, .20), Vector3(.30, .14, .26), craft.mat("959584"), seed)
 	else:
 		craft.rod(root, at, at + Vector3.UP * .24, .20, .86, bark)
 		craft.rod(root, at + Vector3.UP * .24, at + Vector3.UP * .25, .16, 1.0, craft.mat("c8ac7c"))
-	_grass(root, at + Vector3(.24, .02, -.19), .20, at.x)
+		# Tiny quiet green shoot beside the harvested stump.
+		craft.rod(root, at + Vector3(.16, .03, .10), at + Vector3(.20, .20, .12), .015, .5, craft.mat("748556"), 5)
+		craft.orb(root, at + Vector3(.21, .21, .12), Vector3(.09, .045, .07), craft.mat("96a873"))
+	_grass(root, at + Vector3(.24, .02, -.19), .22, at.x)
 
 func resource_rock(root: Node3D, at: Vector3, amount: float) -> void:
 	# A depleted source retains a low mineral scar, not a fresh full boulder.

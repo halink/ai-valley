@@ -1,4 +1,10 @@
+import {rackSiteInUse} from './rack-installation.js';
+import {storageSiteInUse} from './storage-box.js';
+import {barnFeedStock} from './barn-feed.js';
 import {retainedOutdoorSites} from '../shared/land-use.js';
+import {templeGround,templeGroundOverlaps} from '../shared/suzhou-garden.js';
+import {pendingPartition} from '../shared/land-partitions.js';
+import {parcelLeases} from '../shared/parcel-leases.js';
 import {activeLandRights,reservedLandRights,inLand,landConstructionError} from '../shared/land-rights.js';
 import {currentPremisesLease} from '../shared/premises.js';
 import {accountBalance} from './economy.js';
@@ -10,6 +16,7 @@ import type {ConstructionAction,ConstructionKind,ConstructionProject,Constructio
 import {productionParcels} from './production.js';
 import {pastureContains} from './pasture.js';
 import {distance,reachableTiles,same,walkable} from './navigation.js';
+import {roomLayout} from '../shared/rooms.js';
 
 export const constructionNames:Record<ConstructionKind,string>={home:'住宅',lodge:'公共旅舍',workshop:'工坊',clinic:'照护所',school:'校舍',barn:'畜舍',greenhouse:'温室',store:'店铺',...infrastructureNames};
 type Rect={x:number;y:number;width:number;height:number};
@@ -17,6 +24,7 @@ const inRect=(at:Vec,r:Rect)=>at.x>=r.x&&at.x<r.x+r.width&&at.y>=r.y&&at.y<r.y+r
 export const insideProject=(p:Pick<ConstructionProject,'at'|'width'|'height'>,at:Vec)=>inRect(at,{...p.at,width:p.width,height:p.height});
 const insideBuilding=(b:Building,at:Vec)=>inRect(at,{...b.at,width:b.width,height:b.height});
 export function constructionFootprint(w:World,a:ConstructionAction):{at:Vec;width:number;height:number;door:Vec;capacity:number;base:Building|null;definition:string;kind:ConstructionKind;cost:Inventory;minutes:number;terrain?:TerrainWork}|null {
+ if(a.wetFooting!==undefined&&(a.wetFooting!==true||a.operation!=='propose'||a.kind!=='road'||w.frontierSeasons?.worldId!==w.id))return null;
  if(isInfrastructure(a.kind)||a.operation==='repairInfrastructure')return infrastructureFootprint(w,a);
  const base=a.operation==='expand'||a.operation==='convert'?w.buildings.find(b=>b.id===a.buildingId):undefined;
  const kind=a.operation==='convert'?a.kind:base?.kind??a.kind;if(!kind||!Object.hasOwn(constructionNames,kind))return null;
@@ -47,23 +55,34 @@ export function constructionStages(cost:Inventory,minutes:number):ConstructionSt
  const times=[Math.ceil(minutes/4),Math.ceil(minutes/2),0];times[2]=minutes-times[0]-times[1];
  return ['基础与地基','梁柱与墙体','屋顶与交付'].map((name,i)=>({name,materials:[first,second,third][i],minutes:times[i],worked:0,startedAt:null,finishedAt:null}));
 }
-export function constructionLand(w:World,at:Vec):boolean {
- return reservedLandRights(w).some(p=>inLand({...p.at,width:p.width,height:p.height},at))||productionParcels(w).some(p=>inRect(at,p))||Object.values(w.construction?.yards??{}).some(p=>inRect(at,p))||!!w.construction?.projects.some(p=>p.reserved&&insideProject(p,at));
+export function constructionLand(w:World,at:Vec,farmerId?:string):boolean {
+ return templeGround(w.map.suzhouGarden,at)||reservedLandRights(w).some(p=>inLand({...p.at,width:p.width,height:p.height},at))||productionParcels(w).some(p=>inRect(at,p)&&
+  (!farmerId||p.ownerId!==farmerId||pendingPartition(w,p.parcelIndex)||
+   parcelLeases(w).some(l=>l.parcel.parcelIndex===p.parcelIndex&&['offered','active','retained'].includes(l.status))||
+   w.landRights?.transfers?.sales.some(s=>s.parcelIndex===p.parcelIndex&&s.status==='offered'&&s.expiresAt>w.minute)))||
+  Object.values(w.construction?.yards??{}).some(p=>inRect(at,p))||!!w.construction?.projects.some(p=>p.reserved&&insideProject(p,at));
 }
 /** Cheap local validity for a menu. Global reachability runs only when reserving or delivering a project. */
 export function constructionSiteError(w:World,p:Pick<ConstructionProject,'id'|'mode'|'ownerId'|'at'|'width'|'height'|'door'|'base'|'definition'|'ruleVersion'|'terrain'|'landRightId'>,access=false):string|null {
  if(p.mode==='terrain')return infrastructureSiteError(w,p,access);
+ if(templeGroundOverlaps(w.map.suzhouGarden,{...p.at,width:p.width,height:p.height})||templeGround(w.map.suzhouGarden,p.door))return '拟建范围或入口与镇岚庙重叠';
  const landError=landConstructionError(w,p);if(landError)return landError;
  const retained=retainedOutdoorSites(w);
  if(!w.definitions[p.definition])return '建筑定义已不存在';
  if(p.at.x<1||p.at.y<1||p.at.x+p.width>=w.map.width||p.at.y+p.height>=w.map.height)return '建设范围超出开放地图';
  const parcels=productionParcels(w),yard=p.base?w.construction?.yards[p.base.id]:undefined;
- if(p.base){if(currentPremisesLease(w,p.base.id))return '原址仍有有效租约，不能未经承租人同意改动';if(w.buildingMigrations?.some(m=>m.buildingId===p.base!.id&&(m.status==='accepted'||Object.values(m.stock).some(n=>n!>0))))return '原场所仍有本人已接受的兼容改版或实际保留材料';const current=w.buildings.find(b=>b.id===p.base!.id);
+ if(p.base){if(rackSiteInUse(w,p.base.id))return '共屋外墙已有原料、授权或功能设备，须先结清';if(currentPremisesLease(w,p.base.id))return '原址仍有有效租约，不能未经承租人同意改动';if(w.buildingMigrations?.some(m=>m.buildingId===p.base!.id&&(m.status==='accepted'||Object.values(m.stock).some(n=>n!>0))))return '原场所仍有本人已接受的兼容改版或实际保留材料';const current=w.buildings.find(b=>b.id===p.base!.id);
   if(p.mode==='conversion'){const occupied=conversionUseError(w,p.base.id);if(occupied)return occupied;}
   if(!current||current.ownerId!==p.ownerId||current.definition!==p.base.definition||!same(current.at,p.base.at)||current.width!==p.base.width||current.height!==p.base.height||!same(current.door,p.base.door))return '原建筑产权或占地已改变，须重新设计扩建';
+  if(p.mode==='expansion'&&storageSiteInUse(w,current.id)){
+   const table=roomLayout(w,current).slots.find(s=>s.key==='table');
+   const next=roomLayout(w,{...current,width:p.width,height:p.height}).slots.find(s=>s.key==='table');
+   if(table&&(!next||!same(table.at,next.at)))return '扩建会移动原桌台，须先处理储物箱施工、存物或原址遗物';
+  }
  }
  for(let y=p.at.y;y<p.at.y+p.height;y++)for(let x=p.at.x;x<p.at.x+p.width;x++){
   const at={x,y};if(p.base&&insideBuilding(p.base,at))continue;
+  if(parcels.some(q=>q.access&&same(q.access,at)))return '新增占地不能封住登记子地的对外入口';
   if(retained.some(p=>same(p,at)))return '新增占地不能覆盖未葬遗体或原址封存实物';
   if(pastureContains(w,at))return '新增占地不能覆盖已经使用的牧场';
   const privateParcel=parcels.find(q=>inRect(at,q))??activeLandRights(w).filter(q=>q.definition===p.definition).map(q=>({...q.at,width:q.width,height:q.height,ownerId:q.applicantId})).find(q=>inRect(at,q));
@@ -104,6 +123,11 @@ export function proposedSite(w:World,r:Resident,a:ConstructionAction){
 
 /** Renovation never evicts a person or silently destroys an existing crop, animal or promise. */
 export function conversionUseError(w:World,id:string):string|null{
+ if(rackSiteInUse(w,id))return '原址仍有外墙功能设备或有效安装授权';
+ if(storageSiteInUse(w,id))return '原桌台仍有储物箱施工、存物或原址遗物，须先由当事人实际处理';
+ if(barnFeedStock(w,id)>0)return '畜舍食槽仍有已送达的实际饲料，须保留原槽供在栏牲畜取食';
+ if(w.civic?.reserves?.some(p=>p.buildingId===id&&p.status==='active'&&p.expiresAt>w.minute)||
+    w.civic?.reserveCredits?.some(c=>c.buildingId===id&&['offered','accepted','owed'].includes(c.status)))return '原址仍有有效公粮储备或尚待履行的公粮赊购';
  if(currentPremisesLease(w,id))return '原址仍有有效租约';
  const b=w.buildings.find(b=>b.id===id);if(!b)return '原场所已不存在';
  if(w.industry?.pastures?.some(yard=>yard.barnId===id))return '该畜舍仍登记有附属牧场，不能直接改换用途';

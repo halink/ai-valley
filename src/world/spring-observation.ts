@@ -15,9 +15,9 @@ export function canContactSpring(w:World,r:Resident,s:Resource){
 
 /** Match execution: approach a legal contact edge, routing through a gate
  * when ordinary adjacency lands behind a closed fence. */
-export function springApproachPath(w:World,start:Vec,s:Resource):Vec[]|null {
- const path=findPath(w,start,s.at,true);
+export function springApproachPath(w:World,start:Vec,s:Resource,canStep?:(from:Vec,to:Vec)=>boolean):Vec[]|null {
+ const path=findPath(w,start,s.at,true,Infinity,canStep);
  if(path===null||walkable(w,s.at,path.at(-1)??start))return path;
- const approach=findPath(w,start,s.at);
+ const approach=findPath(w,start,s.at,false,Infinity,canStep);
  return approach===null?null:approach.slice(0,-1);
 }

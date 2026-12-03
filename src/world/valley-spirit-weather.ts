@@ -2,6 +2,7 @@ import type {World,WorldEvent} from '../shared/types.js';
 import type {MvpClimateSnapshot} from '../shared/mvp-climate.js';
 import {climateAtUs,climateDaylightAtUs,minuteToClimateUs,parseClimateUs} from './mvp-climate.js';
 import {DAY} from './time.js';
+import {supportsFrontierSpirit} from '../shared/frontier-spirit.js';
 
 type Window={commandId:string;condition:World['weather'];start:number;end:number;accepted:number;revision:number;baseline:World['weather'];startUs:bigint;endUs:bigint;acceptedUs:bigint};
 const cache=new WeakMap<WorldEvent[],{length:number;commands:Window[];windows:Window[]}>();
@@ -20,10 +21,11 @@ function effectiveWindows(commands:Window[]):Window[]{
 /** The ordinary event ledger already persists the schedule. Do not maintain a
  * second store or mutable timer; derive only from append-only native facts. */
 export function refreshSpiritWeatherWindows(w:World,events:readonly WorldEvent[]=w.events):Window[]{
- if(w.mode!=='validation'||!Array.isArray(w.events))return [];
+ const frontier=supportsFrontierSpirit(w);
+ if(w.mode!=='validation'&&!frontier||!Array.isArray(w.events))return [];
  const commands:Window[]=[];
- for(const e of events){
-  const fact=e.valleySpiritEffect;
+ for(const e of frontier?w.events:events){
+  const fact=frontier?e.frontierSpiritEffect:e.valleySpiritEffect;
   if(fact?.effect.type!=='weather.set'||!('startsAt'in fact))continue;
   commands.push({commandId:fact.commandId,condition:fact.effect.condition,start:fact.startsAt,end:fact.endsAt,accepted:e.at,
    revision:Number(e.id.slice((w.id+':event:').length)),baseline:fact.previousWeather,
@@ -35,7 +37,7 @@ export function refreshSpiritWeatherWindows(w:World,events:readonly WorldEvent[]
  return windows;
 }
 export function spiritWeatherWindows(w:World,proofThrough?:bigint):Window[]{
- if(w.mode!=='validation'||!Array.isArray(w.events))return [];
+ if(w.mode!=='validation'&&!supportsFrontierSpirit(w)||!Array.isArray(w.events))return [];
  let cached=cache.get(w.events);
  if(cached?.length!==w.events.length){
   refreshSpiritWeatherWindows(w);

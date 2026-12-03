@@ -1,3 +1,8 @@
+import {advanceCustodyAppeals,completeCustodyAppeal,custodyReviewQualification,independentCustodyExaminer,custodyAppealChoices,custodyAppealReason,custodyAppealTarget,sealCustodyVoucher} from './custody-appeal.js';
+import {noteLeasedFieldFact} from '../shared/parcel-leases.js';
+import type {InfantEstatePetition} from '../shared/infant-estate.js';
+import {advanceInfantEstatePetitions,infantGrantValid} from './infant-estate.js';
+import {fieldCultivar,addFrontierIrrigation,noteFrontierLandChange} from './frontier-seasons.js';
 import type {FormalOpportunity,Inventory,Item,Resident,Vec,World} from '../shared/types.js';
 import type {InheritanceShare,ProductionAction,ProtectedCustodyMandate,ProtectedCustodyScope} from '../shared/production.js';
 import {goods,itemKeys,itemLabels} from '../shared/items.js';
@@ -30,7 +35,7 @@ const live=(c:ProtectedCustodyMandate)=>c.status==='offered'||c.status==='active
 const get=(w:World,id?:string)=>w.production?.protectedCustody?.mandates.find(c=>c.id===id);
 const state=(w:World)=>w.production!.protectedCustody??={nextSerial:1,mandates:[],sales:[]};
 export const isCustodyAction=(a:ProductionAction)=>a.operation.startsWith('custody');
-const signature=(a:ProductionAction)=>['custodyOffer','custodyAccept','custodyReview','custodyObject','custodyEnd'].includes(a.operation);
+const signature=(a:ProductionAction)=>['custodyOffer','custodyPetition','custodyAccept','custodyReview','custodyDeclineWitness','custodyObject','custodyEnd'].includes(a.operation);
 function share(w:World,c:ProtectedCustodyMandate){return w.production?.inheritances[c.estateId]?.shares.find(s=>s.heirId===c.childId&&s.claimedAt===null&&(!c.shareId||s.id===c.shareId));}
 function estateProblem(w:World,id:string){
  const estate=w.estates.find(e=>e.personId===id);
@@ -48,6 +53,19 @@ function entitlement(w:World,id:string,childId:string):Pick<InheritanceShare,'co
   plots:w.plots.filter(p=>p.ownerId===id).sort((a,b)=>a.id.localeCompare(b.id)).filter((_,i)=>i%heirs.length===index).map(p=>p.id),
   buildings:w.buildings.filter(b=>b.ownerId===id).sort((a,b)=>a.id.localeCompare(b.id)).filter((_,i)=>i%heirs.length===index).map(b=>b.id),
   industryAssets:industryAssets(w,id).sort().filter((_,i)=>i%heirs.length===index)};
+}
+export function canFundInfantRepair(w:World,child:Resident,estate:string,home:string){
+ const b=w.buildings.find(b=>b.id===home),share=entitlement(w,estate,child.id);
+ return !!w.production&&!estateProblem(w,estate)&&!!b&&b.condition>0&&b.condition<=80&&b.ownerId===estate&&b.residents.includes(child.id)&&child.homeId===home
+  &&!!share&&share.coins>=3&&share.buildings.includes(home)&&!w.production.protectedCustody?.mandates.some(c=>live(c)&&c.childId===child.id&&c.estateId===estate);
+}
+export function openInfantRepair(w:World,p:InfantEstatePetition){
+ if(p.status!=='signed'||!infantGrantValid(w,p.id)||!canFundInfantRepair(w,person(w,p.child)!,p.estate,p.home))throw Error('infant_estate_terms_changed');
+ const s=state(w),share=prepareShares(w,p.estate).find(s=>s.heirId===p.child&&s.claimedAt===null)!;
+ const scope={plots:[],buildings:[p.home],animals:[]},c:ProtectedCustodyMandate={id:'custody:'+w.id+':'+s.nextSerial++,estateId:p.estate,childId:p.child,providerId:p.worker,reviewerId:p.reviewer!,
+  guardianIds:[],acceptedBy:[p.worker],reviewedAt:p.history.find(f=>f.id===p.signature)!.at,createdAt:p.createdAt,expiresAt:p.ends,offerExpiresAt:p.ends,
+  scope,locations:proposalLocations(w,scope),workSerial:0,expenseCap:3,saleCap:0,spent:0,sold:0,revenue:0,status:'active',endedAt:null,reason:null,endKnownBy:[],shareId:share.id,records:[],infantGrant:p.id};
+ s.mandates.push(c);return c;
 }
 function guardians(w:World,p:Resident){return [...new Set(p.guardianIds.filter(id=>person(w,id)?.status==='alive'))].sort();}
 function matches(a:string[],b:string[]){return [...a].sort().join('\0')===[...b].sort().join('\0');}
@@ -96,28 +114,74 @@ export function custodyWorkLocation(w:World,a:ProductionAction):EstateLocation|u
  if(a.operation==='custodyRepair'){const b=w.buildings.find(b=>b.id===a.buildingId);if(b)return {at:{...b.door},inside:null,roomAt:null,label:b.name+'门外修护'};}
 }
 
+function petitionProofs(w:World,child:Resident,id:string){
+ const family=child.guardianIds.length?child.guardianIds:[...child.parents,...(child.adoptiveParents??[])];
+ if(!family.length)return;
+ const proofs=[];
+ for(const personId of new Set([...family,id])){
+  const ref=deathProof(w,child,personId);
+  if(person(w,personId)?.status!=='dead'||!ref)return;
+  proofs.push({personId,eventId:ref.id});
+ }
+ return proofs;
+}
+function petitionWork(w:World,r:Resident,a:ProductionAction){
+ const plot=w.plots.find(p=>p.id===a.plotId),home=w.buildings.find(b=>b.id===a.buildingId);
+ if(a.plotId&&!a.buildingId&&plot&&plot.ownerId===a.personId&&plot.crop&&plot.crop.wateredDay!==Math.floor(w.minute/DAY)&&
+   nearLocation(w,r,{at:plot.at,inside:null},1))return {operation:'custodyWater' as const,targetId:plot.id,cost:reimbursement({type:'production',operation:'custodyWater'}),scope:{plots:[plot.id],buildings:[],animals:[]}};
+ if(a.buildingId&&!a.plotId&&home&&home.ownerId===a.personId&&home.residents.includes(r.id)&&home.condition>0&&home.condition<=80&&
+   nearLocation(w,r,{at:home.door,inside:null},1))return {operation:'custodyRepair' as const,targetId:home.id,cost:reimbursement({type:'production',operation:'custodyRepair'}),scope:{plots:[],buildings:[home.id],animals:[]}};
+}
+function petitionReason(w:World,r:Resident,a:ProductionAction){
+ if(w.mode!=='formal'||!minor(w,r)||!capable(r)||(knownAgeYears(r.bornAt,w.minute)??-1)<6||
+  Object.keys(a).some(k=>!['type','operation','targetId','personId','plotId','buildingId','custodyStep'].includes(k)))return '须由能表达和决定的未成年受益人本人提出一项维护';
+ const id=a.personId??'',worker=person(w,a.targetId);
+ if(!adult(w,worker)||!coLocated(w,r,worker,2)||!petitionProofs(w,r,id))return '须本人核实现任监护缺位、原遗产死亡凭证，并与所选成年劳动者实际见面';
+ const job=petitionWork(w,r,a),right=entitlement(w,id,r.id);
+ if(!job||!right||right.coins<job.cost||!scopeValid(w,id,r,job.scope))return '只受理眼前确有必要且原份额足以承担的一次浇水或住屋修护';
+ if(a.custodyStep!==(w.production?.protectedCustody?.nextSerial??1)||w.production?.protectedCustody?.mandates.some(c=>live(c)&&c.estateId===id&&c.childId===r.id))return '这份申请已改变或同一份额已有未终止委托';
+ return estateProblem(w,id);
+}
+function petitionWitness(w:World,c:ProtectedCustodyMandate,r:Resident){
+ const q=c.childPetition,child=person(w,c.childId),worker=person(w,c.providerId),loc=q&&c.locations[q.targetId];
+ if(!q||q.declinedBy.includes(r.id)||!loc||!child||!worker||!nearLocation(w,r,loc,2)||!coLocated(w,r,child,2)||!coLocated(w,r,worker,2))return;
+ const parties=[c.estateId,c.providerId,c.childId,...child.guardianIds,...estateHeirs(w,c.estateId)];
+ if(!independentCustodyExaminer(w,r,parties))return;
+ return custodyReviewQualification(w,r,c.id);
+}
+
 function consentProblem(w:World,c:ProtectedCustodyMandate){
  const child=person(w,c.childId);
  if(child&&knownAgeYears(child.bornAt,w.minute)===null)return '受益人年龄无法核实，不能推定未成年身份或幼儿同意豁免';
+ if(c.infantGrant){
+  const p=w.infantEstatePetitions?.find(p=>p.id===c.infantGrant);
+  if(!p||p.status!=='active'||p.mandate!==c.id||p.estate!==c.estateId||p.child!==c.childId||p.worker!==c.providerId||p.reviewer!==c.reviewerId||p.ends!==c.expiresAt||c.expenseCap!==p.cost||c.saleCap!==0||c.scope.buildings.length!==1||c.scope.buildings[0]!==p.home||c.scope.plots.length||c.scope.animals.length||!infantGrantValid(w,p.id))
+   return '幼儿原死亡凭证、单项授权或独立签署人情况已有变化';
+ }
  if(!minor(w,child))return '受益人已成年、离谷或不再存活';
  if(c.status==='active'&&(knownAgeYears(child.bornAt,w.minute)??-1)>=6&&!c.acceptedBy.includes(child.id))return '孩子现已达到独立答复年龄，须本人另行同意新委托';
  if(!adult(w,person(w,c.providerId)))return '原代管人当前无法继续承担有限劳动';
  if(!matches(guardians(w,child),c.guardianIds))return '现有监护关系已变化，须重新分别确认';
  if(c.guardianIds.some(id=>!adult(w,person(w,id))))return '原监护人当前的成年身份或决定能力无法确认，不能继续代用幼儿权限';
- if(!independent(w,person(w,c.reviewerId),c.estateId,c.childId,c.providerId,c.guardianIds))return '复核人的独立性或资格已改变';
+ if(c.childPetition&&(!capable(child)||!petitionProofs(w,child,c.estateId)))return '孩子当前无法继续表达或原监护缺位及份额凭据已有变化';
+ if((!c.childPetition||c.reviewedAt!==null)&&!independent(w,person(w,c.reviewerId),c.estateId,c.childId,c.providerId,c.guardianIds))return '复核人的独立性或资格已改变';
+ if(c.childPetition&&c.reviewedAt!==null&&!independentCustodyExaminer(w,person(w,c.reviewerId)!,[c.estateId,c.providerId,c.childId,...child.guardianIds,...estateHeirs(w,c.estateId)]))return '原见证人的现场身份或利益独立性已变化';
  if(!scopeValid(w,c.estateId,child,c.scope))return '原受保护资产、份额或孩子居住使用权已经变化';
  return estateProblem(w,c.estateId);
 }
-function required(w:World,c:ProtectedCustodyMandate){const p=person(w,c.childId)!,age=knownAgeYears(p.bornAt,w.minute);return [...c.guardianIds,...(age===null||age>=6?[p.id]:[])];}
-function fact(w:World,r:Resident,c:ProtectedCustodyMandate,text:string){return emitEvent(w,{kind:'production',actors:[r.id],place:{...r.at},text,audit:{rule:'estate/protected-custody@1',authority:'分别接受的有限财产保全委托',evidence:c.id,scope:['no-title-transfer','protected-revenue','capped-expenses'],providerId:c.providerId,resources:{},termination:'本人异议、撤回、资格或财产变化、固定期限届满或成年即结束'}});}
+function required(w:World,c:ProtectedCustodyMandate){const p=person(w,c.childId)!,age=knownAgeYears(p.bornAt,w.minute);return [...(c.childPetition?[c.providerId]:[]),...c.guardianIds,...(age===null||age>=6?[p.id]:[])];}
+function fact(w:World,r:Resident,c:ProtectedCustodyMandate,text:string){const event=emitEvent(w,{kind:'production',actors:[r.id],place:{...r.at},text,audit:{rule:'estate/protected-custody@1',authority:'分别接受的有限财产保全委托',evidence:c.id,scope:['no-title-transfer','protected-revenue','capped-expenses'],providerId:c.providerId,resources:{},termination:'本人异议、撤回、资格或财产变化、固定期限届满或成年即结束'}});c.childPetition?.events.push({id:event.id,at:event.at,text:event.text});return event;}
 function finish(w:World,c:ProtectedCustodyMandate,status:ProtectedCustodyMandate['status'],reason:string){
  if(!live(c))return;c.status=status;c.endedAt=w.minute;c.reason=reason;
  const s=share(w,c);c.handback={at:w.minute,coins:s?.coins??0,parcelIds:[...(s?.goodsClaims??[])]};
  for(const sale of w.production?.protectedCustody?.sales??[])if(sale.custodyId===c.id&&sale.status==='offered')sale.status='cancelled';
  // This is a legal termination record, not a message that reveals remote facts to residents.
- emitEvent(w,{kind:'production',actors:[],witnesses:[],place:{...(person(w,c.childId)?.at??w.map.entrance)},text:`${c.id}临时代管结束：${reason}。账目与原址财产继续归受保护份额；成年者须另行办理继承和实际取货。`});
+ const closed=emitEvent(w,{kind:'production',actors:[],witnesses:[],place:{...(person(w,c.childId)?.at??w.map.entrance)},text:`${c.id}临时代管结束：${reason}。账目与原址财产继续归受保护份额；成年者须另行办理继承和实际取货。`});
+ c.childPetition?.events.push({id:closed.id,at:closed.at,text:closed.text});
+ if(c.infantGrant)w.infantEstatePetitions?.find(p=>p.id===c.infantGrant)?.history.push({id:closed.id,at:closed.at,text:closed.text});
 }
 export function advanceProtectedCustody(w:World){
+ advanceCustodyAppeals(w);advanceInfantEstatePetitions(w);
  for(const c of w.production?.protectedCustody?.mandates??[]){if(!live(c))continue;
   const p=person(w,c.childId);
   if(p&&(knownAgeYears(p.bornAt,w.minute)??-1)>=18){finish(w,c,'adult','孩子成年，原代管权限停止');continue;}
@@ -130,6 +194,9 @@ function freshQuantity(w:World,id:string,item:Item,n:number){const lots=w.food?.
 function reimbursement(a:ProductionAction){return a.operation==='custodyRepair'?3:['custodyWater','custodyFeedAnimal','custodyWaterAnimal'].includes(a.operation)?1:0;}
 function materials(a:ProductionAction):Inventory{return a.operation==='custodyRepair'?{wood:2,stone:1}:a.operation==='custodyFeedAnimal'?{fodder:1}:['custodyWater','custodyWaterAnimal'].includes(a.operation)?{water:1}:{};}
 export function custodyReason(w:World,r:Resident,a:ProductionAction):string|null{
+ if(a.operation==='custodyPetition')return petitionReason(w,r,a);
+ if(a.operation==='custodyAppeal')return custodyAppealReason(w,r,a);
+ if(a.appealStep!==undefined||a.recordId!==undefined||a.appealVersion!==undefined)return '复核票据不能变更其他委托行动';
  const fields=['plotId','buildingId','animalId','parcelId','saleId','custodyAssetId'] as const;
  const allowed=a.operation==='custodyInspect'?['custodyAssetId']:['custodyWater','custodyHarvest'].includes(a.operation)?['plotId']:a.operation==='custodyRepair'?['buildingId']:['custodyFeedAnimal','custodyWaterAnimal','custodyCollectAnimal'].includes(a.operation)?['animalId']:a.operation==='custodySell'?['parcelId']:a.operation==='custodyBuy'?['saleId','parcelId']:[];
  if(fields.some(key=>a[key]!==undefined&&!allowed.includes(key)))return '行动携带了与原工作无关的资产字段，须重新选择';
@@ -154,6 +221,11 @@ export function custodyReason(w:World,r:Resident,a:ProductionAction):string|null
  if(a.operation==='custodyInspect')return c&&r.id===c.providerId&&c.locations[a.custodyAssetId??'']?null:'只能走访本人原委托记录的位置';
  if(!c||!live(c)||w.minute>=c.expiresAt||c.status==='offered'&&w.minute>=c.offerExpiresAt)return '原委托已经终止或超过固定期限';
  const error=consentProblem(w,c);if(error)return error;
+ if(a.operation==='custodyDeclineWitness')return c.status==='offered'&&c.reviewedAt===null&&petitionWitness(w,c,r)?null:'只有现场未答复的独立合格成年人可以谢绝本单见证';
+ if(a.operation==='custodyReview'&&c.childPetition)return c.status==='offered'&&c.reviewedAt===null&&petitionWitness(w,c,r)?null:'须在原址与孩子和劳动者核实原单、现任监护缺位及自身独立资历';
+ if(a.operation==='custodyAccept'&&c.childPetition){
+  const loc=c.locations[c.childPetition.targetId],child=person(w,c.childId);if(!loc||!child||!coLocated(w,r,child,2)||!nearLocation(w,r,loc,2)||r.id!==c.providerId)return '须原劳动者本人到单上原址接受';
+ }
  if(a.operation==='custodyAccept'||a.operation==='custodyReview'){
   if(c.status!=='offered')return '原委托已接受，不重复签署';
   if(!coLocated(w,r,person(w,c.providerId)!,6)||!coLocated(w,r,person(w,c.childId)!,6))return '需与原代管人、孩子实际共同确认原范围与限额';
@@ -161,6 +233,8 @@ export function custodyReason(w:World,r:Resident,a:ProductionAction):string|null
   return required(w,c).includes(r.id)&&!c.acceptedBy.includes(r.id)?null:'原委托不再等待本人的独立答复';
  }
  if(c.status!=='active')return '孩子、监护人和独立复核人尚未分别接受';
+ if(c.infantGrant&&(a.operation!=='custodyRepair'||a.buildingId!==c.scope.buildings[0]||c.workSerial!==0))return '幼儿原卷只授权原屋一次修护';
+ if(c.childPetition&&(a.operation!==c.childPetition.operation||c.workSerial!==0||(a.plotId??a.buildingId)!==c.childPetition.targetId))return '该申请仅授权原单载明的首次单项维护';
  if(a.operation==='custodyBuy'){
   const sale=w.production.protectedCustody?.sales.find(s=>s.id===a.saleId&&s.custodyId===c.id),p=sale&&estateParcel(w,sale.parcelId);
   if(!adult(w,r)||[c.childId,c.providerId,c.reviewerId,...c.guardianIds].includes(r.id)||[c.childId,c.providerId,c.reviewerId,...c.guardianIds,...estateHeirs(w,c.estateId)].some(id=>financiallyConnected(w,r.id,id)))return '此项受保护销售不允许代管人、签署人或其共同利益方自买';
@@ -206,6 +280,7 @@ export function custodyInspectionEntryProblem(w:World,r:Resident,a:ProductionAct
 export function noteCustodyInspectionFailure(w:World,r:Resident,a:ProductionAction){const c=get(w,a.custodyId);if(c&&!live(c)&&!c.endKnownBy.includes(r.id))c.endKnownBy.push(r.id);}
 
 export function custodyTarget(w:World,r:Resident,a:ProductionAction):{target:Vec;duration:number;error?:string}{
+ if(a.operation==='custodyAppeal')return custodyAppealTarget(w,r,a);
  const error=custodyReason(w,r,a);if(error)return {target:{...r.at},duration:0,error};
  if(signature(a))return {target:{...r.at},duration:1};
  const loc=custodyWorkLocation(w,a);if(!loc||loc.regional)return {target:{...r.at},duration:0,error:'原工作或现物位置已失效'};
@@ -217,15 +292,27 @@ function output(w:World,c:ProtectedCustodyMandate,location:EstateLocation,invent
  (s.goodsClaims??=[]).push(id);for(const [i,n]of Object.entries(inventory))s.inventory[i as Item]=(s.inventory[i as Item]??0)+n!;return id;
 }
 export function completeCustody(w:World,r:Resident,a:ProductionAction):string|null{
+ if(a.operation==='custodyAppeal')return completeCustodyAppeal(w,r,a,c=>finish(w,c,'objected','持具体原收支副联到共屋提出异议'));
  const error=custodyReason(w,r,a);if(error)return error;
+ if(a.operation==='custodyPetition'){
+  const d=petitionWork(w,r,a)!,worker=person(w,a.targetId)!,s=state(w);
+  const c:ProtectedCustodyMandate={id:'custody:'+w.id+':'+s.nextSerial++,estateId:a.personId!,childId:r.id,providerId:worker.id,reviewerId:'',guardianIds:[],acceptedBy:[r.id],reviewedAt:null,
+   createdAt:w.minute,expiresAt:w.minute+DAY,offerExpiresAt:w.minute+DAY,scope:d.scope,locations:proposalLocations(w,d.scope),workSerial:0,expenseCap:d.cost,saleCap:0,spent:0,sold:0,revenue:0,
+   status:'offered',endedAt:null,reason:null,endKnownBy:[],shareId:null,records:[],childPetition:{operation:d.operation,targetId:d.targetId,deaths:petitionProofs(w,r,a.personId!)!,events:[],declinedBy:[]}};
+  s.mandates.push(c);fact(w,r,c,r.name+'本人出示既有监护人和遗产原凭证，申请请'+worker.name+'在'+scopeLabel(w,c.scope)+'完成一次'+(d.operation==='custodyWater'?'浇水':'住屋修护')+'，原份额最多报销'+d.cost+'钱。一日内须劳动者与独立见证人在原址分别决定。');return null;
+ }
  if(a.operation==='custodyOffer'){
   const ss=state(w),c:ProtectedCustodyMandate={id:`custody:${w.id}:${ss.nextSerial++}`,estateId:a.personId!,childId:a.targetId!,providerId:r.id,reviewerId:a.reviewerId!,guardianIds:[...a.guardianIds!],acceptedBy:[],reviewedAt:null,createdAt:w.minute,expiresAt:w.minute+a.days!*DAY,offerExpiresAt:w.minute+DAY,scope:structuredClone(a.scope!),locations:proposalLocations(w,a.scope!),workSerial:0,expenseCap:a.expenseCap!,saleCap:a.saleCap!,spent:0,sold:0,revenue:0,status:'offered',endedAt:null,reason:null,endKnownBy:[],shareId:null,records:[]};ss.mandates.push(c);
   fact(w,r,c,`${r.name}提出${a.days}日临时代管，列明${c.scope.plots.length}块田、${c.scope.buildings.length}处孩子使用的房屋、${c.scope.animals.length}只牲畜；费用累计至多${c.expenseCap}钱（每次水/饲料1钱、2木1石修护3钱），易腐产物至多${c.saleCap}份按每份2钱出售，收入归孩子。等待孩子、已有监护人和独立复核人分别确认；不新增监护、住房或产权。`);return null;
  }
  const c=get(w,a.custodyId)!;
  if(a.operation==='custodyObject'||a.operation==='custodyEnd'){finish(w,c,a.operation==='custodyObject'?'objected':'ended',a.operation==='custodyObject'?'当事人提出异议，后续权限立即停止；重新复核须另提委托':'当事人自行结束委托');const e=fact(w,r,c,`${r.name}声明终止${c.id}的后续代管安排；保留已发生劳动、收支和原址实物，不能追溯扩大权限。`);c.endKnownBy=[...new Set([...c.endKnownBy,...e.witnesses])];return null;}
+ if(a.operation==='custodyDeclineWitness'){c.childPetition!.declinedBy.push(r.id);fact(w,r,c,r.name+'在现场谢绝为这一次必要维护作见证，孩子可等待其他合格者。');return null;}
  if(a.operation==='custodyAccept'||a.operation==='custodyReview'){
-  if(a.operation==='custodyReview')c.reviewedAt=w.minute;else c.acceptedBy.push(r.id);
+  if(a.operation==='custodyReview'){
+   if(c.childPetition){c.childPetition.qualification=petitionWitness(w,c,r)!;c.childPetition.external=r.residency==='visitor';c.reviewerId=r.id;}
+   c.reviewedAt=w.minute;
+  }else c.acceptedBy.push(r.id);
   if(c.reviewedAt!==null&&required(w,c).every(id=>c.acceptedBy.includes(id))){const s=prepareShares(w,c.estateId).find(s=>s.heirId===c.childId&&s.claimedAt===null)!;c.shareId=s.id;c.status='active';}
   fact(w,r,c,`${r.name}${a.operation==='custodyReview'?'独立复核了受保护份额、共同财物、债务和代管人报销利益':'分别接受了同一资产、固定期限及费用/销售上限'}；${c.status==='active'?'有限委托成立':'仍待其他当事人自行决定'}。`);return null;
  }
@@ -239,16 +326,16 @@ export function completeCustody(w:World,r:Resident,a:ProductionAction):string|nu
   p.inventory[sale.item]!-=sale.quantity;r.inventory[sale.item]=(r.inventory[sale.item]??0)+sale.quantity;routeFood(w,p.id,'person:'+r.id,{[sale.item]:sale.quantity});
   s.inventory[sale.item]=Math.max(0,(s.inventory[sale.item]??0)-sale.quantity);s.coins+=price;c.revenue+=price;c.sold+=sale.quantity;sale.status='sold';sale.buyerId=r.id;
   c.records.push({id:ref,at:w.minute,actorId:r.id,operation:a.operation,materials:{},goods:{[sale.item]:sale.quantity},coins:price,targetId:p.id});
-  fact(w,r,c,`${r.name}独立到原址购买${sale.quantity}份${itemLabels[sale.item]}，支付${price}钱给孩子受保护份额及${levy}钱公共附加款；代管人未取得货款。`);return null;
+  const e=fact(w,r,c,`${r.name}独立到原址购买${sale.quantity}份${itemLabels[sale.item]}，支付${price}钱给孩子受保护份额及${levy}钱公共附加款；代管人未取得货款。`);sealCustodyVoucher(w,c,c.records.at(-1)!,e);return null;
  }
  const cost=reimbursement(a),input=materials(a),recordId=`${c.id}:work:${c.workSerial}`,s=share(w,c)!;let produced:Inventory={},target=a.plotId??a.animalId??a.buildingId??a.parcelId??'';
  let harvest:{definition:string;sourceId:string;container:string;workSerial:number}|undefined;
  if(cost&&!moveCoins(w,`estate:${c.estateId}`,`resident:${r.id}`,cost,'已批准且实际投入的代管维护报销',recordId))return '原费用未能结算，尚未扣材料或改变实物';
  for(const [i,n]of Object.entries(input))r.inventory[i as Item]!-=n!;c.spent+=cost;s.coins-=cost;
- if(a.operation==='custodyWater')w.plots.find(p=>p.id===a.plotId)!.crop!.wateredDay=Math.floor(w.minute/DAY);
+ if(a.operation==='custodyWater'){const p=w.plots.find(p=>p.id===a.plotId)!;p.crop!.wateredDay=Math.floor(w.minute/DAY);addFrontierIrrigation(w,p.id);}
  if(a.operation==='custodyHarvest'){
-  const p=w.plots.find(p=>p.id===a.plotId)!,definition=p.crop!.definition,d=w.definitions[definition],item=(d.data.output??'turnip') as Item,amount=cropYieldAt(w,p,Number(d.data.yield));
-  produced={[item]:amount};const container=output(w,c,loc,produced);p.crop=null;recordFieldHarvest(w,p.id,amount);r.skills.farming+=.02;
+  const p=w.plots.find(p=>p.id===a.plotId)!,definition=p.crop!.definition,d=w.definitions[definition],item=(d.data.output??'turnip') as Item,amount=fieldCultivar(definition)?Number(d.data.yield):cropYieldAt(w,p,Number(d.data.yield));
+  produced={[item]:amount};const container=output(w,c,loc,produced);p.crop=null;noteFrontierLandChange(w,p,true);recordFieldHarvest(w,p.id,amount);r.skills.farming+=.02;
   if(goods[item]?.food>0&&amount>0)harvest={definition,sourceId:p.id,container,workSerial:c.workSerial};
  }
  if(a.operation==='custodyRepair'){const b=w.buildings.find(b=>b.id===a.buildingId)!;b.condition=Math.min(100,b.condition+20);w.production!.repairs++;r.skills.building+=.02;}
@@ -261,6 +348,9 @@ export function completeCustody(w:World,r:Resident,a:ProductionAction):string|nu
  c.workSerial++;
  c.records.push({id:recordId,at:w.minute,actorId:r.id,operation:a.operation,materials:{...input},goods:produced,coins:cost?-cost:0,targetId:target});
  const event=fact(w,r,c,`${r.name}实际完成${{custodyWater:'田地浇水',custodyHarvest:'成熟作物收获',custodyRepair:'孩子使用房屋修护',custodyFeedAnimal:'牲畜喂料',custodyWaterAnimal:'牲畜供水',custodyCollectAnimal:'牲畜产物收集',custodySell:'原址易腐产物报价'}[a.operation as 'custodyWater']}；本次材料${Object.entries(input).map(([i,n])=>n+itemLabels[i as Item]).join('、')||'无'}、报销${cost}钱，累计${c.spent}/${c.expenseCap}钱。产物保留实际原址并归孩子受保护份额。`);
+ if(cost)sealCustodyVoucher(w,c,c.records.at(-1)!,event);
+ if(c.childPetition||c.infantGrant)finish(w,c,'ended','具名的一次必要维护已实际完成');
+ if(harvest)noteLeasedFieldFact(w,harvest.sourceId,event);
  if(harvest&&r.activity?.action===a&&r.activity.remaining<=0)recordFoodFlow(w,{type:'source_added',action:'custody_harvest',at:w.minute,
   residentId:r.id,eventId:event.id,planId:r.activity.planId,...harvest,custodyId:c.id,estateOwnerId:c.estateId,beneficiaryId:c.childId,shareId:s.id,output:produced});
  return null;
@@ -268,13 +358,14 @@ export function completeCustody(w:World,r:Resident,a:ProductionAction):string|nu
 
 /** Menus describe observed assets and the immutable proposal; they never prepare shares. */
 export function custodyOpportunities(w:World,r:Resident):FormalOpportunity[]{
- if(w.mode!=='formal'||!w.production)return [];const result:FormalOpportunity[]=[];
+ if(w.mode!=='formal'||!w.production)return [];const result:FormalOpportunity[]=custodyAppealChoices(w,r);
  const add=(label:string,a:ProductionAction)=>{if(!custodyTarget(w,r,a).error)result.push({id:`production.${a.operation}.${a.custodyId??a.targetId??''}.${a.reviewerId??a.plotId??a.animalId??a.buildingId??a.saleId??a.parcelId??''}`,label,action:a});};
  for(const c of w.production.protectedCustody?.mandates??[]){
   if(c.providerId===r.id)for(const [id,loc]of Object.entries(c.locations))if(!nearLocation(w,r,loc,6))add(`按原委托记录亲自到${loc.label??id}查看，再决定是否劳动；当前远处情况未知`,{type:'production',operation:'custodyInspect',custodyId:c.id,custodyAssetId:id});
   const who=person(w,c.childId)?.name??'原权利人',details=`${who}的${scopeLabel(w,c.scope)}，至${Math.ceil(c.expiresAt)}分，费用上限${c.expenseCap}钱、易腐销售${c.saleCap}份，每份2钱，实际投入水/饲料每次报销1钱、2木1石修护报销3钱`;
-  add(`独立接受临时代管：${details}，不转移产权或监护`,{type:'production',operation:'custodyAccept',custodyId:c.id});
-  add(`独立复核并接受临时代管的份额、既有债务和报销利益冲突：${details}`,{type:'production',operation:'custodyReview',custodyId:c.id});
+  add(c.childPetition?`本人接受孩子申请的一次原址劳动：${details}`:`独立接受临时代管：${details}，不转移产权或监护`,{type:'production',operation:'custodyAccept',custodyId:c.id});
+  add(c.childPetition?`亲自核对孩子所持的原凭证、劳动者与份额，为眼前这一次必要维护作独立见证：${details}`:`独立复核并接受临时代管的份额、既有债务和报销利益冲突：${details}`,{type:'production',operation:'custodyReview',custodyId:c.id});
+  if(c.childPetition)add('亲自谢绝为孩子此次必要维护作见证，其他人可自行决定',{type:'production',operation:'custodyDeclineWitness',custodyId:c.id});
   add('提出异议并立即停止这项临时代管，已发生记录保留，重新安排须另行复核',{type:'production',operation:'custodyObject',custodyId:c.id});
   add('结束这项临时代管并归还后续经营权，钱物继续在原处保全',{type:'production',operation:'custodyEnd',custodyId:c.id});
   if(c.status!=='active'||c.providerId!==r.id)continue;const base={type:'production' as const,custodyId:c.id,custodyStep:c.workSerial};
@@ -286,6 +377,17 @@ export function custodyOpportunities(w:World,r:Resident):FormalOpportunity[]{
 
  }
  for(const s of w.production.protectedCustody?.sales??[]){const price=s.quantity*s.unitPrice,total=price+salesLevy(w,price,`resident:${r.id}`);add(`亲自在眼前原址购买${s.quantity}份${itemLabels[s.item]}，总计${total}钱含公共附加款，货款归孩子`,{type:'production',operation:'custodyBuy',custodyId:s.custodyId,saleId:s.id,parcelId:s.parcelId,maxTotal:total});}
+ if(minor(w,r)&&capable(r)&&(knownAgeYears(r.bornAt,w.minute)??-1)>=6)for(const e of w.estates){
+  if(!petitionProofs(w,r,e.personId))continue;
+  const right=entitlement(w,e.personId,r.id);if(!right)continue;
+  const subjects=[...right.plots.map(plotId=>({plotId})),...right.buildings.map(buildingId=>({buildingId}))];
+  for(const fields of subjects){
+   const base:ProductionAction={type:'production',operation:'custodyPetition',personId:e.personId,custodyStep:w.production.protectedCustody?.nextSerial??1,...fields};
+   const job=petitionWork(w,r,base);if(!job)continue;
+   for(const worker of w.residents.filter(p=>adult(w,p)&&coLocated(w,r,p,2)))
+    add('本人请'+worker.name+'在'+scopeLabel(w,job.scope)+'完成一次'+(job.operation==='custodyWater'?'浇水':'修护自己住屋')+'，仅从原份额报销'+job.cost+'钱。两人分别答复，等合格的独立成年人亲自来核实',{...base,targetId:worker.id});
+  }
+ }
  if(!adult(w,r))return result;
  for(const child of w.residents.filter(p=>minor(w,p)&&coLocated(w,r,p,6)))for(const e of w.estates){if(!deathProof(w,r,e.personId)||estateProblem(w,e.personId))continue;
   const rights=entitlement(w,e.personId,child.id);if(!rights)continue;

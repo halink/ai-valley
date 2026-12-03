@@ -1,3 +1,4 @@
+import {surveyTerrain,surveyedTerrain,terrainDescription} from './surveyed-terrain.js';
 import {copyForSimulation} from './simulation-copy.js';
 import type {FormalOpportunity,Resident,Tile,Vec,World} from '../shared/types.js';
 import type {RegionSurvey,RegionSurveyAction} from '../shared/region-survey.js';
@@ -28,7 +29,7 @@ function boundaryError(w:World,edge:string,at:Vec,width=w.map.width,height=w.map
  if(!walkable(w,at)||findPath(w,w.map.entrance,at)===null)return '原入口与谷口没有实际可达通路';
  return null;
 }
-function summary(s:RegionSurvey){return `${s.edge==='east'?'东':'南'}侧边界(${s.at.x},${s.at.y})外八格深、七格宽的空草地入口；不登记自然库存、道路或桥梁，不授予土地、施工、取水或经营权`;}
+function summary(s:RegionSurvey){if(s.terrain)return `${s.edge==='east'?'东':'南'}边界(${s.at.x},${s.at.y})外八格深、七格宽的${terrainDescription[s.terrain]}。通过后可步行前往，地权、道路和开工另议`;return `${s.edge==='east'?'东':'南'}侧边界(${s.at.x},${s.at.y})外八格深、七格宽的空草地入口；不登记自然库存、道路或桥梁，不授予土地、施工、取水或经营权`;}
 function fact(w:World,s:RegionSurvey,r:Resident|undefined,text:string,place=s.at){
  const e=emitEvent(w,{kind:'construction',actors:r?[r.id]:[],place:{...place},text});s.eventIds.push(e.id);
  for(const id of [...e.witnesses,...(r?[r.id]:[])])s.knownStatus[id]=s.status;
@@ -84,13 +85,21 @@ function openSurvey(w:World,r:Resident,s:RegionSurvey):string|null {
  for(let depth=1;depth<=REGION_DEPTH;depth++)for(let across=-REGION_HALF_SPAN;across<=REGION_HALF_SPAN;across++){
   const x=s.at.x+(s.edge==='east'?depth:across),y=s.at.y+(s.edge==='south'?depth:across);tiles[y*width+x]='grass';
  }
+ const recorded=s.terrain?surveyedTerrain(s.id,s.at,s.edge,s.terrain,w.minute):undefined;
+ for(const c of recorded?.cells??[])tiles[c.at.y*width+c.at.x]=c.tile;
  const candidate=copyForSimulation(w);
  const actor=candidate.residents.find(p=>p.id===r.id)!;actor.plan=null;actor.activity=null;
  // No other pending hypothetical project may recursively open more geography.
  for(const p of candidate.residents)if(p.id!==r.id){p.plan=null;p.activity=null;}
- const p:RegionPlan={id:s.id,name:`${r.name}勘察的${s.edge==='east'?'东':'南'}侧入口`,expectedRevision:w.revision,width,height,tiles,access:s.access,sources:[],fish:[],proof:{actorId:r.id,steps:[{kind:'act',actions:[{type:'move',to:{...s.access}}]}],required:{water:2},maxMinutes:30}};
+ const p:RegionPlan={id:s.id,name:`${r.name}勘察的${s.edge==='east'?'东':'南'}侧入口`,expectedRevision:w.revision,width,height,tiles,access:s.access,sources:recorded?.sources??[],fish:[],proof:{actorId:r.id,steps:[{kind:'act',actions:[{type:'move',to:{...s.access}}]}],required:{water:2},maxMinutes:30}};
  const result=openRegion(candidate,p);if(!result.ok)return result.error??'原接入证明失败';
  w.map=candidate.map;w.regions=candidate.regions;w.waterSupply=candidate.waterSupply;
+ // Append only the checked new sources. Existing references may belong to work already in progress.
+ if(recorded){
+  const ids=new Set(recorded.sources.map(entry=>entry.resource.id));
+  w.resources.push(...candidate.resources.filter(resource=>ids.has(resource.id)));
+  if(w.industry&&candidate.industry)w.industry.mines.push(...candidate.industry.mines.filter(mine=>ids.has(mine.resourceId)));
+ }
  for(const receipt of candidate.processed.slice(w.processed.length))w.processed.push(receipt);
  return null;
 }
@@ -101,7 +110,7 @@ export function completeRegionSurvey(w:World,r:Resident,a:RegionSurveyAction):st
  let s:RegionSurvey;
  if(a.operation==='survey'){
   const b=w.buildings.filter(b=>b.ownerId==='commons'&&b.condition>0&&r.knownBuildings.includes(b.id)).sort((a,b)=>distance(r.at,a.door)-distance(r.at,b.door))[0];
-  s={id:`survey-${w.regionSurveys!.nextSerial++}`,applicantId:r.id,edge:a.edge,at:{...a.at},access:{x:a.at.x+(a.edge==='east'?1:0),y:a.at.y+(a.edge==='south'?1:0)},mapWidth:w.map.width,mapHeight:w.map.height,boardId:b.id,boardDoor:{...b.door},boardName:b.name,surveyedAt:w.minute,postedAt:null,noticeUntil:null,closesAt:null,expiresAt:w.minute+7*DAY,status:'surveyed',electorate:[],votes:{},objections:[],eventIds:[],knownStatus:{},supplies:{foodItem:carriedFood(w,r)!,water:2,toolId:a.toolId},openedAt:null,reason:null};
+  s={...(w.frontierSeasons?{terrain:surveyTerrain(w.seed,a.at,a.edge)}:{}),id:`survey-${w.regionSurveys!.nextSerial++}`,applicantId:r.id,edge:a.edge,at:{...a.at},access:{x:a.at.x+(a.edge==='east'?1:0),y:a.at.y+(a.edge==='south'?1:0)},mapWidth:w.map.width,mapHeight:w.map.height,boardId:b.id,boardDoor:{...b.door},boardName:b.name,surveyedAt:w.minute,postedAt:null,noticeUntil:null,closesAt:null,expiresAt:w.minute+7*DAY,status:'surveyed',electorate:[],votes:{},objections:[],eventIds:[],knownStatus:{},supplies:{foodItem:carriedFood(w,r)!,water:2,toolId:a.toolId},openedAt:null,reason:null};
   tool(w,r,a.toolId)!.durability--;w.regionSurveys!.surveys.push(s);fact(w,s,r,`${r.name}实际花30分钟勘察并以原斧具作边界标记，耗1耐久；记录当时随身食品与清水。${summary(s)}。勘察没有开图、预留土地或保证后续供给。`);return null;
  }
  s=surveys(w).find(s=>s.id===a.surveyId)!;
@@ -131,7 +140,7 @@ export function regionSurveyOpportunities(w:World,r:Resident):FormalOpportunity[
   add({type:'regionSurvey',operation:'object',surveyId:s.id},'对已公示边界接入提出异议并停止本案');
   for(const accept of [false,true])add({type:'regionSurvey',operation:'vote',surveyId:s.id,accept},`${accept?'赞成':'反对'}本次有限边界接入，不承诺自己劳动、供给或土地`);
   if(adult(w,r)&&s.applicantId===r.id&&s.knownStatus[r.id]==='approved'&&w.minute<s.expiresAt&&(!same(r.at,s.at)||r.inside))out.push({id:`regionSurvey.return.${s.id}`,label:`按本人已读的${s.id}记录，返回原边界(${s.at.x},${s.at.y})核验；远处不知道授权、通路及供给是否仍有效，不自动接入`,action:{type:'move',to:{...s.at}}});
-  if(axe)add({type:'regionSurvey',operation:'open',surveyId:s.id,toolId:axe.id},`本人返回原边界(${s.at.x},${s.at.y})花15分钟登记接入，耗原斧具1耐久；不产生物资、用地权或自动跨界`);
+  if(axe)add({type:'regionSurvey',operation:'open',surveyId:s.id,toolId:axe.id},`本人返回原边界(${s.at.x},${s.at.y})花15分钟登记接入，耗原斧具1耐久；只登记勘察中已列的自然来源，居民仍须亲自前往和采集`);
  }
  return out;
 }

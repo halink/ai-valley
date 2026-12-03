@@ -8,18 +8,25 @@ permissions:
   contents: read
 
 jobs:
-  # Preserve the required-check name; this now verifies compilation only.
   verify:
     name: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - name: Check out source
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
-      - run: npm run build
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Check and compile TypeScript
+        run: npm run build
+      - name: Verify the checked-in atlas
+        run: npm run atlas -- --check
+      - name: Verify that the public source archive can be built
+        run: npm run pack:source

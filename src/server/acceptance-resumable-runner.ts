@@ -7,17 +7,17 @@ import {RESUMABLE_PROTOCOL as P,RESUMABLE_PROTOCOL_HASH,RESUMABLE_LIVE_BLOCKERS}
 import {persistedWorldFingerprint as hash} from './acceptance-offline-protocol.js';
 import {WorldStore} from './store.js';
 import {ValleyRuntime} from './runtime.js';
-import {createFrontierWorld} from '../world/formal-seed.js';
+import {createLegacyFrontierWorld} from '../world/formal-seed.js';
 import {parseModelCompletion,prepareModelDecision} from './decisions.js';
 import type {DailySnapshotConfig} from './acceptance-daily-snapshots.js';
 import type {World} from '../shared/types.js';
 export type ResumableFaultPoint='intent'|'response'|'committed'|'commit_gap';
 export function resumableDailySnapshotConfig(sourceFingerprint:string):DailySnapshotConfig{
  return {schema:1,fromMinute:P.fromMinute,endMinute:P.endGameMinute,sourceFingerprint,
-  founderIds:createFrontierWorld(P.seed).residents.map(p=>p.id)};
+  founderIds:createLegacyFrontierWorld(P.seed).residents.map(p=>p.id)};
 }
 export function resumableManifest(sourceFingerprint:string){
- const world=createFrontierWorld(P.seed);
+ const world=createLegacyFrontierWorld(P.seed);
  return {schema:1,protocol:P,protocolHash:RESUMABLE_PROTOCOL_HASH,sourceFingerprint,worldId:world.id,
   initialWorldFingerprint:hash(world),dailySnapshots:resumableDailySnapshotConfig(sourceFingerprint),liveBlockers:RESUMABLE_LIVE_BLOCKERS,realModelExecuted:false,acceptancePassed:null};
 }
@@ -46,7 +46,7 @@ export function createResumableOfflineSegment(options:{directory:AcceptanceRunDi
    previousRunId=closed.runId;evidenceSegments.push({segment:closed.segment,report:evidence});
   }
   store=new WorldStore(directory.database('world.sqlite',options.create),{dailySnapshots:expected.dailySnapshots});
-  if(options.create){const world=createFrontierWorld(P.seed);store.commit(world,null);const loaded=store.loadForRuntime()!;journal.checkpoint(loaded,hash(loaded));}
+  if(options.create){const world=createLegacyFrontierWorld(P.seed);store.commit(world,null);const loaded=store.loadForRuntime()!;journal.checkpoint(loaded,hash(loaded));}
   const restored=store.loadForRuntime();if(!restored)throw new Error('resumable_world_missing');journal.verifyWorld(restored,hash(restored));store.dailySnapshotReport();
   if(options.preallocatedSegment!==undefined){const status=journal.status();
    if(!Number.isSafeInteger(options.preallocatedSegment)||status.segments!==options.preallocatedSegment||status.phase!=='active'||status.pending)throw new Error('resumable_reservation_mismatch');

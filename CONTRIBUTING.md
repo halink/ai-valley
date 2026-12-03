@@ -1,52 +1,14 @@
-# 参与开发
+# Contributing
 
-## 唯一交付方向
-
-Godot 3D 浏览器版，手绘风格，小世界先行。不交付原生桌面游戏，不做移动端；Godot 编辑器及 headless 仅用于开发和导出。新功能按[小版本路线](docs/godot-migration.md)递增，不以完整迁移旧系统为 MVP 前置条件。
-
-每个功能从开始同步设计和实现视觉、UI、交互，不留到后置“美化阶段”。当前优先现有场景整体体验基线，再增加新玩法。
-
-## 开发环境与入口
-
-需要 Node.js 22.13+、Godot 4.6.3 stable 和版本匹配的官方 Web 导出模板。可用 `GODOT_BIN` 指定编辑器可执行文件，默认查找项目内 4.6.3 或 PATH。使用锁定依赖：
+Use the [README](README.md) to run the game. Simulation rules live in `src/world/`, shared contracts in `src/shared/`, HTTP and persistence in `src/server/`, and the observer client in `godot-client/`.
 
 ```sh
 npm ci
-npm run check
-npm run check:godot
-npm run build:godot:web
-npm run demo:godot:web
-```
-
-浏览器访问同机 `http://127.0.0.1:3414`，页面自动读取临时规则世界。实际发布使用独立持久入口，步骤见[线上运维手册](docs/deployment.md)。[导出与访问说明](docs/godot-web-mvp.md)给出两种入口的用法。
-
-`npm run dev`、`npm run dev:web` 与 `npm run demo:godot:web` 是同一个入口的别名，只需启动一个。`npm run build` 只检查 TypeScript 并编译后台；`npm start` 启动编译后的同一规则 Web 服务。Web 导出须显式执行 `npm run build:godot:web`，不可把后台编译成功当成浏览器产物已生成。
-
-## 构建与交付检查
-
-```sh
-npm run check
-npm run check:godot
 npm run build
-npm run build:godot:web
+npm run atlas -- --check
+npm run check:godot
 ```
 
-Godot 脚本检查与导出使用独立的项目内日志；通过标准增量扫描串行导入需要更新的素材，不清理有效 `.godot` 缓存。真实脚本、导入、导出异常或引擎崩溃必须失败，不能以旧构建冒充成功。
+Run `npm run build:godot:web` and open a local rules world for client changes. Verify save changes with a fresh world and an isolated copy of a compatible save. Preserve resident autonomy and server authority.
 
-按项目所有者要求，现有自动化测试源码、测试夹具、专属测试运行器及 CI 测试任务已删除，运行、验收和安全保护脚本及其依赖保留，不属于本次删除范围。不再提供 `test` 或 `test:godot` 命令。CI 的 `verify` 仅检查 TypeScript 编译，不代表功能或真实模型验收通过。
-
-现行验收约定（2026-11-19）：助手承担开发工程师职责，交付范围止于功能实现、本地单元测试与可提测交接；允许快速功能冒烟。详细测试、长时测试及系统性浏览器验收交由测试组，不代做、不等待 QA 完成，也不自动联系测试组。助手仅执行本地单元测试与快速功能验证，不再启动、续跑或代跑长时间测试；长跑由用户自行负责，取消助手每批实际运行 30 分钟的强制门槛。任何测试文件均不得提交或推送，必要的本地临时验证文件也不入库；已在历史提交中的测试文件仅清点，不擅自删除或改写历史。真实模型测试仍禁止。按实际范围记录通过、失败与未验证项；构建、原生预览与短时检查不能替代未完成的浏览器或长期稳定性证据。 交付保留代码审查和必要构建；UI 按快速功能验证范围核查。
-
-## 文件与运行数据
-
-所有开发留在本仓库。临时输出与用户实际存档不属于测试源码，本次删除不触碰这些运行数据。
-
-`.env`、密钥、SQLite、运行日志、`output/`、Godot `.godot/` 缓存和导出结果不得提交。字体与其他第三方素材必须附完整来源和许可；编辑器生成的 UID 是否属于源资源应逐一审查，不能当缓存一概删去。
-
-清理旧实现时先查依赖，再删除代码、脚本、测试和文档引用。保留当前 Godot 使用的模拟、存档和模型契约；保护用户设计资料和实际存档。不要把仓库根目录作为静态文件目录，也不要为联调开放通配 CORS 或向浏览器传递密钥。
-
-## 交付纪律
-
-小提交、可回退、文档同步。推送 GitHub 前检查待推送的所有提交，包括提交者邮箱、图片、日志和其他附件。扫描密钥和个人信息，把真实部署地址、SSH 别名、账户和服务器专用路径换成示例值。脱敏后再复查待推送内容，并核实远程分支确实更新后再报告 push 成功。
-
-发布前核对第三方许可。阶段 tag 对应已验证的范围。按以上现行验收约定保留必要的构建检查、独立代码审查及快速功能冒烟；详细浏览器与长时验收由测试组/用户负责。
+Describe the change, reproduction steps, and checks in the pull request. Use English for documentation and preserve literal in-game labels in code spans when needed. Keep credentials, private endpoints, real saves, logs, and temporary test files out of contributions. See [operations](docs/operations.md) for source releases and [Security](SECURITY.md) for private reports.

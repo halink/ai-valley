@@ -22,10 +22,17 @@ static func from_snapshot(snapshot: Dictionary) -> Dictionary:
 		for field in ["paw", "snowWater", "initialPaw", "rainIn", "snowIn", "melt", "irrigation", "evaporation", "drainage", "cropUse"]:
 			var value: Variant = plot.get(field)
 			if not (value is int or value is float) or not is_finite(value) or value < 0: return {}
+		if plot.has("spiritWater"):
+			var spirit_water: Variant = plot.get("spiritWater")
+			if not (spirit_water is int or spirit_water is float) or not is_finite(spirit_water) or spirit_water < 0: return {}
 		if plot.paw > 100 or plot.initialPaw != 50 or (not agriculture and plot.cropUse != 0): return {}
 		result[plot.plotId] = plot
 	return result
 
 static func details(plot: Dictionary) -> String:
 	if plot.is_empty(): return ""
-	return "\n土壤有效水 %.3f / 100\n雪水 %.3f\n累计：雨入 %.3f · 雪入 %.3f\n融雪 %.3f · 已灌溉 %.3f\n蒸发 %.3f · 排水 %.3f\n累计作物耗水 %.3f" % [plot.paw, plot.snowWater, plot.rainIn, plot.snowIn, plot.melt, plot.irrigation, plot.evaporation, plot.drainage, plot.cropUse]
+	var text := "\n土壤有效水 %.3f / 100\n雪水 %.3f\n累计：雨入 %.3f · 雪入 %.3f\n融雪 %.3f · 已灌溉 %.3f\n蒸发 %.3f · 排水 %.3f\n累计作物耗水 %.3f" % [plot.paw, plot.snowWater, plot.rainIn, plot.snowIn, plot.melt, plot.irrigation, plot.evaporation, plot.drainage, plot.cropUse]
+	var spirit_water: Variant = plot.get("spiritWater", 0.0)
+	if (spirit_water is int or spirit_water is float) and is_finite(spirit_water) and spirit_water > 0.0:
+		text += "\n神力润田 %.3f" % float(spirit_water)
+	return text

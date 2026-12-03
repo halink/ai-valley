@@ -1,6 +1,9 @@
+import {laborFoodOptions} from './pregnancy-experiment.js';
+import {isRecovery,recoveryReason,completeRecovery,recoveryOptions} from './postpartum.js';
 import type {Action,FormalOpportunity,Resident,World} from '../shared/types.js';
 import type {PregnancyPreparation,PregnancyPreparationAction} from '../shared/pregnancy-preparation.js';
-import {isPregnancyWithdrawal} from '../shared/pregnancy-preparation.js';
+import {newbornReturnReason,completeNewbornReturn} from './newborn-return.js';
+import {clinicChild,isPregnancyWithdrawal} from '../shared/pregnancy-preparation.js';
 import {residentBed,roomLayout,roomPath} from '../shared/rooms.js';
 import {commonsStay,leasedBed} from '../shared/commons.js';
 import {canObserve} from './knowledge.js';
@@ -38,6 +41,8 @@ function together(w:World,a:Resident,b:Resident,id:string){return a.inside===id&
 function active(c:PregnancyPreparation){return c.acceptedAt!==null&&c.providerId!==null&&!stopped(c,c.providerId)&&!stopped(c,c.gestatorId);}
 export function pregnancyReason(w:World,r:Resident,a:PregnancyPreparationAction,physical=true):string|null {
  if(!w.pregnancyPreparation)return '孕期准备登记尚未接通';
+ if(isRecovery(a))return recoveryReason(w,r,a);
+ if(a.operation==='bringBabyHome'||a.operation==='stopBabyReturn')return newbornReturnReason(w,r,a,arrangement(w,a));
  if(isPregnancyWithdrawal(a)){
   const c=arrangement(w,a);return c&&[c.gestatorId,c.providerId].includes(r.id)&&!stopped(c,r.id)&&c.expiresAt>w.minute&&(a.operation!=='decline'||c.providerId===r.id&&c.acceptedAt===null)?null:'没有本人尚可停止的孕期安排';
  }
@@ -75,11 +80,15 @@ export function pregnancyTarget(w:World,r:Resident,a:PregnancyPreparationAction)
  initializePregnancyPreparation(w);const error=pregnancyReason(w,r,a,a.operation!=='attend');
  if(error)return {target:r.at,duration:0,error};
  const c=arrangement(w,a);
+ if(a.operation==='bringBabyHome'){
+  const child=person(w,clinicChild(c!)!)!,b=w.buildings.find(b=>b.id===child.homeId)!;
+  return {target:{...(a.phase==='delivery'?b.door:child.at)},duration:1};
+ }
  return {target:a.operation==='attend'?{...c!.door}:{...r.at},duration:a.operation==='attend'?60:a.operation==='deliverMeal'?5:1};
 }
 export function pregnancyWork(w:World,r:Resident,a:PregnancyPreparationAction,minutes:number):string|null {
  const error=pregnancyReason(w,r,a);if(error)return error;
- if(a.operation==='attend'){const c=arrangement(w,a)!;c.attendanceMinutes+=Math.min(minutes,r.activity?.remaining??minutes);c.lastAttendedAt=w.minute;}
+ if(a.operation==='attend'){const c=arrangement(w,a)!;const actual=Math.min(minutes,r.activity?.remaining??minutes);c.attendanceMinutes+=actual;if(w.pregnancyPreparation?.experiment)c.labLastAttendance=actual;c.lastAttendedAt=w.minute;}
  return null;
 }
 function fact(w:World,r:Resident,c:PregnancyPreparation,text:string){const e=emitEvent(w,{kind:'care',actors:[r.id,...[c.gestatorId,c.providerId].filter((id):id is string=>id!==null&&id!==r.id)],place:{...r.at},text:`${r.name}${text}`});c.eventIds.push(e.id);}
@@ -87,14 +96,21 @@ export function completePregnancyPreparation(w:World,r:Resident,a:PregnancyPrepa
  initializePregnancyPreparation(w);const s=w.pregnancyPreparation!;
  if(s.receipts.some(p=>p.id===a.receiptId))return null;
  if(a.receiptId!==pregnancyReceiptId(w,r))return '孕期准备选择的回执已经失效';
+ if(isRecovery(a)){const issue=completeRecovery(w,r,a);if(issue)return issue;s.receipts.push({id:a.receiptId,actorId:r.id,at:w.minute,operation:a.operation});return null;}
  if(a.operation==='deliverMeal')advanceFood(w);
  const error=pregnancyReason(w,r,a);if(error)return error;
  let c=arrangement(w,a);
+ if(a.operation==='bringBabyHome'||a.operation==='stopBabyReturn'){
+  const issue=completeNewbornReturn(w,r,a,c!);if(issue)return issue;
+  if(a.operation==='stopBabyReturn'||!c!.homeTrips?.some(t=>t.result==='carrying'))s.receipts.push({id:a.receiptId,actorId:r.id,at:w.minute,operation:a.operation});
+  return null;
+ }
  if(a.operation==='prepare'){
   const p=r.pregnancy!,b=home(w,r,a.buildingId)!;
   c={id:a.receiptId,gestatorId:r.id,conceivedAt:p.conceivedAt,dueAt:p.dueAt,buildingId:b.id,bed:residentBed(w,r,b)!,door:{...b.door},providerId:a.providerId,createdAt:w.minute,expiresAt:Math.min(w.minute+DAY,p.dueAt+1),acceptedAt:null,stops:[],deliveredMeals:0,restMinutes:0,attendanceMinutes:0,lastAttendedAt:null,eventIds:[],birth:null};s.arrangements.push(c);
   fact(w,r,c,`选择在${b.name}本人的现有床位准备休息和分娩，固定最多24小时${a.providerId?'；向指定照护者提出最多两份自有餐食交付及自愿床旁陪伴，等待其独立接受':'；暂不指定照护者'}。不预留额外床位，不改变健康风险或监护权。`);
  }else if(a.operation==='accept'){c!.acceptedAt=w.minute;fact(w,r,c!,'独立接受有限孕期准备；送餐与床旁陪伴仍须另行自愿行动，不保证到场，也无医疗或财产权利。');}
+
  else if(isPregnancyWithdrawal(a)){c!.stops.push({personId:r.id,at:w.minute});fact(w,r,c!,a.operation==='decline'?'拒绝了本人参与的孕期准备。':'撤回了本人的孕期准备参与或授权；远处的人不会自动收到通知，已经交付的餐食不追回。');}
  else if(a.operation==='deliverMeal'){
   const p=person(w,c!.gestatorId)!;
@@ -118,11 +134,21 @@ export function recordPreparedBirth(w:World,p:Resident,childId:string){
 }
 /** Menu visibility uses own decisions and local meetings, never a distant party's hidden withdrawal. */
 export function pregnancyOpportunities(w:World,r:Resident):FormalOpportunity[]{
- if(w.mode!=='formal'||!capable(w,r))return [];initializePregnancyPreparation(w);
+ if(w.mode!=='formal')return [];
+ if(!capable(w,r))return recoveryOptions(w,r,pregnancyReceiptId(w,r)).filter(o=>o.action.type==='pregnancyPreparation'&&o.action.operation==='endRecovery');
+ initializePregnancyPreparation(w);
  const out:FormalOpportunity[]=[],receiptId=pregnancyReceiptId(w,r),add=(id:string,label:string,a:Omit<PregnancyPreparationAction,'type'|'receiptId'>|Action)=>out.push({id:'pregnancy.'+id,label,action:'type'in a?a as Action:{type:'pregnancyPreparation',receiptId,...a} as PregnancyPreparationAction});
+ out.push(...recoveryOptions(w,r,receiptId),...laborFoodOptions(w,r));
  const propose=(providerId:string|null)=>{const a:PregnancyPreparationAction={type:'pregnancyPreparation',receiptId,operation:'prepare',buildingId:r.homeId??'',providerId};if(!pregnancyReason(w,r,a))add('prepare.'+(providerId??'self'),providerId?'向在场的'+person(w,providerId)!.name+'提出24小时孕期准备（最多两份餐食和自愿陪伴，须另行接受）':'选择自己的现有床位作24小时孕期休息与分娩准备（暂不指定照护者）',a);};
  if(r.pregnancy){propose(null);for(const p of w.residents)if(p.id!==r.id&&p.inside===r.inside&&r.inside&&p.roomAt&&r.roomAt&&distance(p.roomAt,r.roomAt)<=2)propose(p.id);}
  for(const c of w.pregnancyPreparation!.arrangements){
+  if(clinicChild(c)){
+   const child=person(w,clinicChild(c)!);
+   for(const operation of ['bringBabyHome','stopBabyReturn'] as const){
+    const action={type:'pregnancyPreparation' as const,operation,arrangementId:c.id,receiptId};
+    if(!newbornReturnReason(w,r,action,c))add(operation+'.'+c.id,operation==='bringBabyHome'?'亲自到'+child!.name+'身边，抱过诊所与家门，送至本人家庭登记的原床':'停止本人这次抱送，让孩子留在当下地点',action);
+   }
+  }
   const knowsBirth=!!c.birth&&(r.id===c.gestatorId||r.memories.some(m=>m.source!=='heard'&&w.events.some(e=>e.id===m.eventId&&e.kind==='birth'&&e.actors.includes(c.birth!.childId))));
   if(knowsBirth||![c.gestatorId,c.providerId].includes(r.id)||stopped(c,r.id)||c.expiresAt<=w.minute)continue;
   add('withdraw.'+c.id,'立即停止本人参与这项孕期准备（不追回已交付物品）',{operation:'withdraw',arrangementId:c.id} as Omit<PregnancyPreparationAction,'type'|'receiptId'>);

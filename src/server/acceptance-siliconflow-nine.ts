@@ -1,6 +1,6 @@
 /** Offline-only nine-founder integration. No CLI, environment, key or save path
  * is accepted. It requires an already-created exclusive directory capability. */
-import {createFrontierWorld} from '../world/formal-seed.js';
+import {createLegacyFrontierWorld} from '../world/formal-seed.js';
 import {WorldStore} from './store.js';
 import {ValleyRuntime} from './runtime.js';
 import {AcceptanceEvidenceWriter} from './acceptance-evidence-writer.js';
@@ -24,7 +24,7 @@ export function createNineResidentHttpRehearsal(options:{directory:AcceptanceRun
  try{
   // Fail before opening a database if the caller tried to supply a live/custom transport.
   if(!http.start())throw new Error('synthetic_http_gate_required');
-  const world=createFrontierWorld(NINE_HTTP_REHEARSAL.seed),founders=new Set(world.residents.map(r=>r.id));
+  const world=createLegacyFrontierWorld(NINE_HTTP_REHEARSAL.seed),founders=new Set(world.residents.map(r=>r.id));
   if(founders.size!==9||world.minute!==480)throw new Error('nine_founder_seed_changed');
   directory.writeJson('http-manifest.json',{...NINE_HTTP_REHEARSAL,sourceFingerprint:options.sourceFingerprint,
    founderIds:[...founders],priceEvidence:null,realAuthorization:false,accountAvailabilityVerified:false,

@@ -1,5 +1,6 @@
 import type {FoodLot} from './food.js';
 import type {Inventory,Item} from './types.js';
+import type {StorageBox} from './storage-prototype.js';
 
 /** Finite physical vocabulary, never resident-authored code or arbitrary effect multipliers. */
 export interface PrototypeDrawing {
@@ -7,14 +8,15 @@ export interface PrototypeDrawing {
  processes:Array<'hang'|'shelter'|'airDry'>;batchSize:number;trialMinutes:number;
 }
 export interface PrototypeSpec extends Omit<PrototypeDrawing,'name'|'purpose'> {
- definition:'invention/air-drying@1';materials:Inventory;minutes:number;capacity:number;durability:number;
+ mounting?:'doubleRack';definition:'invention/air-drying@1';materials:Inventory;minutes:number;capacity:number;durability:number;
 }
 export interface PrototypeAsset {
- id:string;designId:string;ownerId:string;madeBy:string;buildingId:string;createdAt:number;completedAt:number|null;
+ storage?:StorageBox;
+ rackProjectId?:string;id:string;designId:string;ownerId:string;madeBy:string;buildingId:string;createdAt:number;completedAt:number|null;
  status:'assembling'|'ready'|'spent'|'discarded';materials:Inventory;worked:number;lastAt:number;durability:number;
 }
 export interface PrototypeTrial {
- id:string;prototypeId:string;designId:string;actorId:string;buildingId:string;startedAt:number;endedAt:number|null;
+ rackProjectId?:string;id:string;prototypeId:string;designId:string;actorId:string;buildingId:string;startedAt:number;endedAt:number|null;
  definition:'invention/air-drying@1';input:Inventory;sourceLots:FoodLot[];expiresAt:number;
  status:'working'|'succeeded'|'failed'|'abandoned';worked:number;sunMinutes:number;rainMinutes:number;nightMinutes:number;
  lastAt:number;output:Inventory;durabilityBefore:number;durabilityAfter:number|null;reason:string|null;

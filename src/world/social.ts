@@ -1,3 +1,4 @@
+import {graveTreeMark} from './tree-burial.js';
 import {burialWishReason,recordWishBurial,knownLastWish} from './last-wishes.js';
 import {hasOtherPartner,socialPresence,socialSpace} from './relationships.js';
 import {commonsLeaseCount} from '../shared/commons.js';
@@ -204,7 +205,9 @@ function executeSocialActionAtomic(w:World,actor:Resident,action:Action):SocialR
    if(!home||home.residents.length>=home.capacity)return fail('尚无可用的初期居住空间');
    const definition=w.activeDefinitions['life/basic']??'life/basic@1';
    const duration=Number(w.definitions[definition]?.data.gestationMinutes??Number(w.definitions[definition]?.data.gestationDays??84)*DAY);
-   other.pregnancy={otherParentId:actor.id,conceivedAt:w.minute,dueAt:w.minute+duration,definition};
+   const before=other.preconceptionMeals?.[p.id];
+   other.pregnancy={otherParentId:actor.id,conceivedAt:w.minute,dueAt:w.minute+duration,definition,...(w.frontierSeasons&&before?{meals:{proposalId:p.id,before}}:{})};
+   delete other.preconceptionMeals;
   }
   p.status='accepted';
   const event=tell(w,actor,other,`${actor.name}与${other.name}分别确认了${proposalNames[p.kind]}${p.kind==='child'?'，由提议者孕育，双方承担初期照护':''}。`,p.kind==='care'?'care':'relationship',p.kind==='dating'?'dating':p.kind==='marriage'?'marriage':undefined);
@@ -224,9 +227,10 @@ function executeSocialActionAtomic(w:World,actor:Resident,action:Action):SocialR
   if(!known)return fail('尚未实际发现或核实死亡事实');
   const wishError=burialWishReason(w,actor,target.id,action.wishId);if(wishError)return fail(wishError);
   const wish=action.wishId?knownLastWish(w,actor,target.id):undefined;if(wish?.graveId&&wish.graveId!==grave.id)return fail('实际墓位不符合本次明确选择的意愿，须另行决定');
+  if(wish?.burialForm==='treeBand'&&!graveTreeMark(w,actor,wish,grave))return fail('原树、系带记录或当前墓位已不符合本人所选的林缘葬式');
   grave.personId=target.id;grave.buriedAt=w.minute;grave.reservedBy=null;grave.condition=100;grave.lastMaintainedAt=w.minute;target.at={...grave.at};target.inside=null;target.roomAt=null;if(target.body){target.body.carriedBy=null;target.body.reservedBy=null;target.body.storedAt=null;}
   recordWishBurial(w,actor,target.id,grave.id,action.wishId);
-  emitEvent(w,{kind:'burial',actors:[actor.id,target.id],place:{...actor.at},bodyLocation:{personId:target.id,at:{...target.at},roomId:null,roomAt:null},text:`${actor.name}将${target.name}安葬在墓园。身份、亲缘和生平继续保留。`});
+  emitEvent(w,{kind:'burial',actors:[actor.id,target.id],place:{...actor.at},bodyLocation:{personId:target.id,at:{...target.at},roomId:null,roomAt:null},text:`${actor.name}将${target.name}安葬在${wish?.burialForm==='treeBand'?'本人系带原树旁的墓位':'墓园'}。身份、亲缘和生平继续保留。`});
   return done();
  }
  if(action.type==='separate'){

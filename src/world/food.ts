@@ -1,3 +1,4 @@
+import {clearDishOutput,cookedLotOrigin} from './dish.js';
 import {fishSpecies} from '../shared/fish-species.js';
 import {isolateEmploymentBatch,employmentBatchIntact} from './employment-recipes.js';
 import {initializeLivestockCargo,initializeRegionalLivestock,reconcileLivestockCargo,advanceLivestockCargo} from './livestock-cargo.js';
@@ -5,6 +6,9 @@ import {animalProducts} from './livestock-life.js';
 import {beginFoodRoutes,finishFoodRoutes} from './food-routes.js';
 import {initializeEstateCustody,estateParcels,estateStock,estateLocation,estateBuildingLocation} from './estate-custody.js';
 import {goods,itemKeys} from '../shared/items.js';
+import {storageContainer} from '../shared/storage-prototype.js';
+import {reserveShopContainer} from '../shared/reserve-shop-supply.js';
+import {marketCargoContainer} from '../shared/market-cargo.js';
 import type {FoodLot} from '../shared/food.js';
 import type {Inventory,Item,World} from '../shared/types.js';
 import {DAY} from './time.js';
@@ -22,18 +26,21 @@ export function foodContainers(w:World,types?:Map<string,FoodLossContainerType>)
  for(const g of w.household?.gifts??[])if(g.status==='ready')for(const c of g.segments)add('family-gift','family-gift:'+g.id+':'+c.ownerId,c.inventory);
  for(const e of w.estates)add('estate',`estate:${e.personId}`,e.inventory);
  for(const b of w.economy?.businesses??[])add('business',`business:${b.id}`,b.inventory);
+ for(const c of w.civic?.reserveShopCargo??[])if(c.status==='carried'||c.status==='sealed')add('business',reserveShopContainer(c.id),c.inventory);
  for(const [id,bag]of Object.entries(w.civic?.stores??{}))add('public',`public:${id}`,bag);
  for(const p of w.civic?.reserves??[])add('public-reserve','public-reserve:'+p.id,p.inventory);
  // Accessors let expiry change reserved quantities without reconstructing goods.
  const single=(type:FoodLossContainerType,id:string,item:Item,obj:object,field:string)=>{const bag={} as Inventory;Object.defineProperty(bag,item,{enumerable:true,get:()=>Reflect.get(obj,field),set:(n)=>Reflect.set(obj,field,n)});add(type,id,bag);};
- for(const l of w.economy?.listings??[])if(l.side==='sale'&&l.status==='open')single('listing',`listing:${l.id}`,l.item,l,'quantity');
+ for(const l of w.economy?.listings??[])if(l.side==='sale'&&(l.status==='open'||!!l.consignmentId&&l.quantity>0))single('listing',`listing:${l.id}`,l.item,l,'quantity');
  for(const d of w.outsideAid?.deliveries??[])add('aid','aid:'+d.id,d.inventory);
  for(const m of w.foreignTrade?.merchants??[])add('person',`person:${m.id}`,m.person.inventory);
  for(const o of w.foreignTrade?.offers??[])if(o.stock>0)single('offer',`offer:${o.id}`,o.item,o,'stock');
  for(const s of w.foreignTrade?.shipments??[])if(s.goods>0)single('shipment',`shipment:${s.id}`,s.item,s,'goods');
+ for(const c of w.economy?.marketCargo??[])if(c.goods>0)single('shipment',marketCargoContainer(c.id),c.purchase.item,c,'goods');
  for(const t of w.industry?.trees??[])if(t.status!=='cut')single('orchard-stock','orchard-stock:'+t.id,'fruit',t,'fruit');
  for(const n of w.industry?.animals??[])if(n.product>0&&n.kind!=='sheep')single('animal-stock','animal-stock:'+n.id,animalProducts[n.kind],n,'product');
  for(const c of w.employment?.contracts??[])if(c.batch){isolateEmploymentBatch(c);add('employment',`employment:${c.id}`,c.batch.inventory);}
+ for(const box of w.designs?.prototypes??[])if(box.storage)add('prototype-storage',storageContainer(box.id),box.storage.inventory);
  for(const b of w.industry?.batches??[])if(b.status==='working')add('craft',`craft:${b.id}`,b.input);
  return all;
 }
@@ -72,12 +79,17 @@ export function initializeFood(w:World):void{
  for(const id of Object.keys(w.food.lots))if(!containers.has(id))delete w.food.lots[id];
 }
 function take(lots:FoodLot[],n:number):FoodLot[]{const out:FoodLot[]=[];lots.sort((a,b)=>a.expiresAt-b.expiresAt||a.producedAt-b.producedAt);while(n>1e-9&&lots.length){const l=lots[0],q=Math.min(n,l.quantity);out.push({...l,quantity:q});l.quantity-=q;n-=q;if(l.quantity<1e-9)lots.shift();}return out;}
-function merge(lots:FoodLot[],l:FoodLot){const same=lots.find(a=>a.producedAt===l.producedAt&&a.expiresAt===l.expiresAt&&a.definition===l.definition);if(same)same.quantity+=l.quantity;else lots.push({...l});}
+function merge(lots:FoodLot[],l:FoodLot){const same=lots.find(a=>a.producedAt===l.producedAt&&a.expiresAt===l.expiresAt&&a.definition===l.definition&&a.dish?.eventId===l.dish?.eventId);if(same)same.quantity+=l.quantity;else lots.push({...l});}
+export function foodLotPortion(w:World,container:string,item:Item,quantity:number):FoodLot[]{
+ const portion:FoodLot[]=[];
+ for(const lot of take(structuredClone(w.food?.lots[container]?.[item]??[]),quantity))merge(portion,lot);
+ return portion;
+}
 const active=new WeakSet<World>();
 /** A single authorized physical transfer or production receipt, never an entire multi-owner tick. */
 export function foodTransaction<T>(w:World,fn:()=>T):T{
  if(w.mode!=='formal'||active.has(w))return fn();
- initializeFood(w);const before=new Map([...foodContainers(w)].map(([id,bag])=>[id,{...bag}]));active.add(w);beginFoodRoutes(w);
+ initializeFood(w);const before=new Map([...foodContainers(w)].map(([id,bag])=>[id,{...bag}]));active.add(w);clearDishOutput(w);beginFoodRoutes(w);
  try{return fn();}finally{try{
   const after=foodContainers(w),ids=new Set([...before.keys(),...after.keys()]);
   const routes=finishFoodRoutes(w);reconcileLivestockCargo(w,before,after,routes);
@@ -88,11 +100,11 @@ export function foodTransaction<T>(w:World,fn:()=>T):T{
    for(const delivery of deliveries){const ledger=w.food!.lots[delivery.to]??={},target=ledger[i]??=[];for(const lot of delivery.lots)merge(target,lot);}
    const out=new Map<string,number>(),into=new Map<string,number>();for(const id of ids){const delta=(expected.get(id)??0)-qty(after.get(id),i);if(delta>1e-9)out.set(id,delta);else if(delta< -1e-9)into.set(id,-delta);}
    for(const [id,n]of out)moved.push(...take(w.food!.lots[id]?.[i]??[],n));moved.sort((a,b)=>a.expiresAt-b.expiresAt||a.producedAt-b.producedAt);
-   for(const [id,quantity]of into){let n=quantity;const ledger=w.food!.lots[id]??={},lots=ledger[i]??=[];const transferred=take(moved,n);for(const l of transferred){merge(lots,l);n-=l.quantity;}if(n>1e-9){const created=fresh(w,i,n);merge(lots,created);recordFoodFlowOutputLot(w,id,i,created);}}
+   for(const [id,quantity]of into){let n=quantity;const ledger=w.food!.lots[id]??={},lots=ledger[i]??=[];const transferred=take(moved,n);for(const l of transferred){merge(lots,l);n-=l.quantity;}if(n>1e-9){const created=fresh(w,i,n);if(i==='meal'){const origin=cookedLotOrigin(w,id,n);if(origin)created.dish=origin;}merge(lots,created);recordFoodFlowOutputLot(w,id,i,created);}}
   }
 
   for(const [id,ledger]of Object.entries(w.food!.lots)){for(const i of perishable)if(!ledger[i]?.length)delete ledger[i];if(!after.has(id)||!Object.keys(ledger).length)delete w.food!.lots[id];}
- }finally{active.delete(w);finishFoodRoutes(w);}
+ }finally{active.delete(w);clearDishOutput(w);finishFoodRoutes(w);}
  }
 }
 /** Aging is world time only. Destruction reduces actual cargo/escrow/batch stock, never balances. */

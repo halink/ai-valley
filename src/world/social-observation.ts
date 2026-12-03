@@ -33,10 +33,10 @@ export function canContactSocialTarget(w:World,actor:Resident,target:Resident):b
 /** An adjacent path may finish across a closed fence. If so, use the actual
  * gate route onto the observed tile, stopping one step before it. The engine
  * uses the same rule on the saved observation, never the target's live place. */
-export function socialApproachPath(w:World,from:Vec,to:Vec):Vec[]|null {
- const path=findPath(w,from,to,true);if(path===null)return null;
+export function socialApproachPath(w:World,from:Vec,to:Vec,canStep?:(from:Vec,to:Vec)=>boolean):Vec[]|null {
+ const path=findPath(w,from,to,true,Infinity,canStep);if(path===null)return null;
  if(walkable(w,to,path.at(-1)??from))return path;
- const approach=findPath(w,from,to);return approach===null?null:approach.slice(0,-1);
+ const approach=findPath(w,from,to,false,Infinity,canStep);return approach===null?null:approach.slice(0,-1);
 }
 
 /** A view and a legal approach are both required. This read-only check does

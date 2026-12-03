@@ -1,9 +1,11 @@
 import {disasterContains} from '../shared/frontier-hazards.js';
 import {retainedOutdoorSites} from '../shared/land-use.js';
+import {templeGround} from '../shared/suzhou-garden.js';
 import {reservedLandRights,inLand} from '../shared/land-rights.js';
 import {hasReceipt} from './receipts.js';
 import {infrastructureNames} from '../shared/infrastructure.js';
 import {pastureContains} from './pasture.js';
+import {retainedWaterSite} from './water-rescue.js';
 import type {Building,Inventory,Resident,Vec,World} from '../shared/types.js';import type {ConstructionAction,ConstructionKind,ConstructionProject} from '../shared/construction.js';import type {InfrastructureKind,TerrainWork} from '../shared/infrastructure.js';import {DAY} from './time.js';import {same,walkable,findPath,distance} from './navigation.js';import {productionParcels} from './production.js';import {emitEvent} from './events.js';
 export {infrastructureNames};
 export const isInfrastructure=(kind:ConstructionKind|undefined):kind is InfrastructureKind=>!!kind&&Object.hasOwn(infrastructureNames,kind);
@@ -21,17 +23,21 @@ export function infrastructureFootprint(w:World,a:ConstructionAction):Infrastruc
  if(kind==='cemetery'){const cols=Number(d.data.graveColumns),rows=Number(d.data.graveRows),width=Number(d.data.width),height=Number(d.data.height);if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>24||height>24||!Number.isSafeInteger(cols)||!Number.isSafeInteger(rows)||cols<1||cols>6||rows<1||rows>12||width<cols*2-1||height<rows*2)return null;for(let y=0;y<height;y++)for(let x=0;x<width;x++)points.push({x:a.at.x+x,y:a.at.y+y});for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)graves.push({x:a.at.x+x*2,y:a.at.y+y*2});door={x:a.at.x+1,y:a.at.y+height};}
  else {const end=a.end;if(!end||!Number.isSafeInteger(end.x)||!Number.isSafeInteger(end.y)||a.at.x!==end.x&&a.at.y!==end.y)return null;const length=distance(a.at,end)+1;if(length<1||length>Number(d.data.maximumLength)||kind==='dock'&&length>6)return null;const facing=a.direction??'east',dx=Math.sign(end.x-a.at.x)||(end.y===a.at.y?(facing==='west'?-1:facing==='east'?1:0):0),dy=Math.sign(end.y-a.at.y)||(end.x===a.at.x?(facing==='north'?-1:facing==='south'?1:0):0);for(let i=0;i<length;i++)points.push({x:a.at.x+i*dx,y:a.at.y+i*dy});door=kind==='road'?{x:a.at.x-dx,y:a.at.y-dy}:{x:a.at.x-dx,y:a.at.y-dy};if(!dx&&!dy)door={x:a.at.x,y:a.at.y+1};if(kind==='bridge'||kind==='road')anchors.push({x:end.x+dx,y:end.y+dy});}
  anchors.push({...door});
+ if(a.wetFooting&&points.length>4)return null;
  const minX=Math.min(...points.map(p=>p.x)),minY=Math.min(...points.map(p=>p.y)),maxX=Math.max(...points.map(p=>p.x)),maxY=Math.max(...points.map(p=>p.y));
  const tiles=points.map(at=>({at,before:w.map.tiles[at.y*w.map.width+at.x],after:(kind==='road'?'road':kind==='cemetery'?(at.x===a.at!.x+1?'path':w.map.tiles[at.y*w.map.width+at.x]):'bridge') as World['map']['tiles'][number]}));
- const multiplier=d.data.perTile?points.length:1;return {at:{x:minX,y:minY},width:maxX-minX+1,height:maxY-minY+1,door,capacity:0,base:null,definition,kind,cost:{wood:(d.cost.wood??0)*multiplier,stone:(d.cost.stone??0)*multiplier},minutes:d.minutes!*multiplier,terrain:{kind,tiles,graves,anchors,repairOf:null}};
+ const multiplier=d.data.perTile?points.length:1;return {at:{x:minX,y:minY},width:maxX-minX+1,height:maxY-minY+1,door,capacity:0,base:null,definition,kind,cost:{wood:(d.cost.wood??0)*multiplier,stone:(d.cost.stone??0)*multiplier},minutes:d.minutes!*multiplier,terrain:{kind,tiles,graves,anchors,repairOf:null,...(a.wetFooting?{wetFooting:true as const}:{})}};
 }
 export function infrastructureSiteError(w:World,p:Pick<ConstructionProject,'id'|'ownerId'|'at'|'width'|'height'|'door'|'definition'|'terrain'>,access=false):string|null{
  const work=p.terrain;if(!work||p.ownerId!=='commons'||!w.definitions[p.definition])return '公共交通与墓园必须有具体的定义、占地及公共授权';const asset=work.repairOf?w.infrastructure?.assets.find(s=>s.id===work.repairOf&&s.retiredAt===null):undefined;if(work.repairOf&&!asset)return '原公共设施已不再有效';
  if(!walkable(w,p.door))return '施工人员实际可到达的岸边或入口不可用';
+ if(templeGround(w.map.suzhouGarden,p.door)||work.tiles.some(t=>templeGround(w.map.suzhouGarden,t.at))||work.anchors.some(at=>templeGround(w.map.suzhouGarden,at)))return '施工范围或入口与镇岚庙重叠';
  if(w.frontierHazards?.disasters.some(d=>d.kind==='flashFlood'&&d.phase==='active'&&d.footprint&&work.tiles.some(t=>disasterContains(d,t.at))))return '实际施工地块的洪水尚未消退';
  if(!work.tiles.length||new Set(work.tiles.map(t=>t.at.x+','+t.at.y)).size!==work.tiles.length)return '施工方案须有不重复的真实地块';
  const occupied=productionParcels(w),retained=retainedOutdoorSites(w);for(const t of [...work.tiles,...work.anchors.map(at=>({at,before:w.map.tiles[at.y*w.map.width+at.x],after:w.map.tiles[at.y*w.map.width+at.x]}))]){const at=t.at;if(at.x<1||at.y<1||at.x>=w.map.width-1||at.y>=w.map.height-1)return '公共工程超出开放地图';const current=w.map.tiles[at.y*w.map.width+at.x];if(current!==t.before&&(!asset||current!==t.after))return '现场地形已改变，原方案须重新核验';
+  if(retainedWaterSite(w,at))return '施工格仍有落水者或在实际水格封存的人身遗存';
   if(asset){if(work.anchors.some(a=>same(a,at))&&!walkable(w,at))return '原设施的实际接入点已经改变';continue;}
+  if(occupied.some(p=>p.access&&same(p.access,at)))return '公共工程不能覆盖原子地的登记入口';
   if(retained.some(p=>same(p,at)))return '公共工程不能覆盖未葬遗体或原址封存实物';
   if(reservedLandRights(w).some(p=>inLand({...p.at,width:p.width,height:p.height},at)))return '公共工程不能占用有效或保全中的有限建设地权';
   if(pastureContains(w,at))return '公共工程不能占用已经使用的牧场';
@@ -49,6 +55,7 @@ export function infrastructureSiteError(w:World,p:Pick<ConstructionProject,'id'|
 export function completeTerrain(w:World,p:ConstructionProject):string|null{
  const mark='terrain-commit:'+p.id;if(hasReceipt(w,mark))return null;
  if(p.mode!=='terrain'||!p.terrain||p.stage!==p.stages.length||p.stages.some(s=>s.worked<s.minutes||s.finishedAt===null)||(p.authorizedUntil??0)<=w.minute)return '地形与墓位只能在有效公共授权及全部实际施工阶段完成后交付';
+ if(p.terrain.wetFooting&&!p.wetFootingReceipt)return '原湿压地基还没有实际用水凭据';
  const error=infrastructureSiteError(w,p,true);if(error)return error;const t=p.terrain!,state=w.infrastructure!;const tiles=[...w.map.tiles];for(const edit of t.tiles)tiles[edit.at.y*w.map.width+edit.at.x]=edit.after;w.map={...w.map,entrance:{...w.map.entrance},tiles};
  if(t.repairOf){const a=state.assets.find(a=>a.id===t.repairOf)!,before=a.condition,disasterId=a.lastHazardDamage?.disasterId??w.events.slice().reverse().find(e=>e.hazardFact?.phase==='damage'&&e.hazardFact.targetId===a.id)?.hazardFact?.disasterId;a.condition=100;
   if(disasterId)emitEvent(w,{kind:'hazard',actors:[],place:{...a.access},hazardFact:{disasterId,phase:'repair',targetId:a.id,before,after:a.condition},text:`${a.name}由已授权的公共工程实际完成修护；材料和工时记录在工程 ${p.id}。`});a.lastDay=Math.floor(w.minute/DAY);state.totals.repairs++;w.processed.push(mark);return null;}

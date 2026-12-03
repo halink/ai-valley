@@ -19,6 +19,14 @@ const get=(w:World,id?:string)=>w.emergencyCare?.agreements.find(c=>c.id===id);
 const open=(c:EmergencyCareAgreement)=>c.status==='offered'||c.status==='active';
 const sameIds=(a:string[],b:string[])=>[...new Set(a)].sort().join('\0')===[...new Set(b)].sort().join('\0');
 const members=(c:EmergencyCareAgreement)=>[c.providerId,c.childId,c.reviewerId,...c.guardianIds];
+function mayDiscussNextShift(w:World,c:EmergencyCareAgreement) {
+ return !!w.frontierSeasons&&['active','completed','expired'].includes(c.status)&&c.receipts.length>0&&w.minute<c.expiresAt+DAY
+  &&!c.reliefNotes?.some(n=>n.nextId)&&!w.emergencyCare?.agreements.some(later=>later.childId===c.childId&&later.createdAt>c.createdAt);
+}
+function knownRelief(w:World,r:Resident,child:string){
+ return w.emergencyCare?.agreements.find(c=>c.childId===child&&mayDiscussNextShift(w,c)&&w.minute>=c.expiresAt
+  &&c.reliefNotes?.some(n=>n.to===r.id&&!n.declinedId&&!n.nextId));
+}
 export function initializeEmergencyCare(w:World){if(w.mode==='formal')w.emergencyCare??={nextSerial:1,agreements:[]};}
 
 /** Expression permits only stopping this beneficiary's original finite agreement. */
@@ -35,7 +43,7 @@ export function emergencyCareSelfWithdrawalOpportunities(w:World,r:Resident):For
  });
 }
 
-function connected(w:World,a:string,b:string){
+export function connectedForReview(w:World,a:string,b:string){
  if(a===b)return true;
  const pa=person(w,a),pb=person(w,b);
  const ancestors=(p:Resident|undefined)=>{const ids=new Set<string>(),pending=[...(p?.parents??[]),...(p?.adoptiveParents??[])];while(pending.length){const id=pending.pop()!;if(ids.has(id))continue;ids.add(id);const parent=person(w,id);pending.push(...(parent?.parents??[]),...(parent?.adoptiveParents??[]));}return ids;};
@@ -46,7 +54,7 @@ function connected(w:World,a:string,b:string){
   ||!!w.employment?.contracts.some(c=>c.status==='active'&&[c.employerId,c.workerId].includes(a)&&[c.employerId,c.workerId].includes(b))
   ||!!w.debt?.loans.some(c=>['offered','active','overdue'].includes(c.status)&&[c.ownerId,c.borrowerId].includes(a)&&[c.ownerId,c.borrowerId].includes(b));
 }
-function independent(w:World,r:Resident|undefined,p:Resident,providerId:string){return adult(w,r)&&![p.id,providerId,...p.guardianIds].some(id=>connected(w,r.id,id));}
+function independent(w:World,r:Resident|undefined,p:Resident,providerId:string){return adult(w,r)&&![p.id,providerId,...p.guardianIds].some(id=>connectedForReview(w,r.id,id));}
 function edible(w:World,r:Resident,item:'meal'|'turnip'){
  const expired=(w.food?.lots[`person:${r.id}`]?.[item]??[]).filter(l=>l.expiresAt<=w.minute).reduce((n,l)=>n+l.quantity,0);
  return expired===0&&(r.inventory[item]??0)>=1;
@@ -82,12 +90,22 @@ export function emergencyCareReason(w:World,r:Resident,a:EmergencyCareAction):st
  if(a.operation==='withdraw')return c&&w.minute<c.expiresAt&&members(c).includes(r.id)&&!c.endKnownBy.includes(r.id)?null:'没有本人可撤回或提出异议的限时照护';
  if(a.operation==='inspect')return c&&members(c).includes(r.id)?null:'本人没有这份照护记录';
  if(!minor(w,p)||p.refusesCare||!seen(w,r,p))return '须在有使用权的现场亲见未成年孩子，且没有明确拒绝';
+ if(a.operation==='inviteRelief'||a.operation==='declineRelief'){
+  if(!c||!mayDiscussNextShift(w,c))return '须有本人实际完成过喂养的原班次及仍可商量的下一日';
+  const other=person(w,a.operation==='inviteRelief'?a.successorId:c.providerId);
+  if(!adult(w,r)||!adult(w,other)||!seen(w,r,other)||!seen(w,other,p))return '两位成人须能当面交谈并亲见同一孩子';
+  if(a.operation==='declineRelief')return c.reliefNotes?.some(n=>n.to===r.id&&!n.declinedId&&!n.nextId)?null:'没有给本人的待答邀请';
+  if(r.id!==c.providerId||r.id===other.id||p.id===other.id||p.guardianIds.includes(other.id)||!gapEvidence(w,r,p))return '须由原提供者在孩子身旁向另一位成年人亲自交班';
+  if(c.reliefNotes?.some(n=>n.to===other.id||!n.declinedId&&!n.nextId))return '这份原照护已经有具名接班邀请';
+  return null;
+ }
  if(a.operation==='rescueMeal'){
   if(!adult(w,r)||r.id===p.id||r.health<=30||r.energy<10||!infant(w,p)&&capable(p)||p.health>20||p.hunger<12||!supplies(w,r))return '当次救急须为严重衰弱、不能自主决定的孩子，由有能力成年人用自有食品和水完成';
   if(p.guardianIds.some(id=>{const g=person(w,id);return adult(w,g)&&socialSpace(w,g,p);}))return '在场已有能及时决定的监护人';
   return null;
  }
  if(a.operation==='offer'){
+  if(a.reliefFrom&&knownRelief(w,r,p.id)?.id!==a.reliefFrom)return '这项接班须来自本人当面听到的原交代，等旧期届满后重新提议';
   const reviewer=person(w,a.reviewerId);
   if(!adult(w,r)||r.id===p.id||r.health<=30||r.energy<10||!supplies(w,r)||!gapEvidence(w,r,p))return '须有自有饭食清水并亲自核实无人照护，未知的监护缺席不能视为失去监护';
   if(!infant(w,p)&&!capable(p))return '有独立答复年龄的孩子暂不能同意，仅保留当次救急';
@@ -129,9 +147,22 @@ export function completeEmergencyCare(w:World,r:Resident,a:EmergencyCareAction):
   fact(w,r,p,c,`${r.name}实际到原址探望${p.name}，${localEnd?'亲见原照护条件已改变，须另行交接':'只核对眼前处境，不代答未在场当事人的决定'}。`);return null;
  }
  p=p!;
+ if(a.operation==='inviteRelief'){
+  const prior=c!,listener=person(w,a.successorId)!,source=prior.receipts.at(-1)!;
+  const e=emitEvent(w,{kind:'care',actors:[r.id,listener.id,p.id],place:{...r.at},text:r.name+'在'+p.name+'身旁向'+listener.name+'交代自己在第'+source.at+'分钟实际给过的一餐。原照护到第'+prior.expiresAt+'分钟届满，请对方届时考虑另办一班。'});
+  (prior.reliefNotes??=[]).push({to:listener.id,at:w.minute,eventId:e.id,sourceMeal:source.eventId});return null;
+ }
+ if(a.operation==='declineRelief'){
+  const note=c!.reliefNotes!.find(n=>n.to===r.id)!;
+  const e=emitEvent(w,{kind:'care',actors:[r.id,c!.providerId,p.id],place:{...r.at},text:r.name+'在'+p.name+'身旁当面谢绝接替下一班喂养。'});
+  note.declinedId=e.id;return null;
+ }
  if(a.operation==='offer'){
   initializeEmergencyCare(w);c={id:`child-care:${w.id}:${w.emergencyCare!.nextSerial++}`,providerId:r.id,childId:p.id,reviewerId:a.reviewerId!,guardianIds:[...p.guardianIds],location:{id:p.id,at:{...p.at},inside:p.inside,roomAt:p.roomAt?{...p.roomAt}:null,atMinute:w.minute},createdAt:w.minute,expiresAt:w.minute+DAY,reviewedAt:null,acceptedAt:null,mealLimit:4,meals:0,status:'offered',endedAt:null,reason:null,endKnownBy:[],evidence:[{personId:r.id,at:w.minute,facts:gapEvidence(w,r,p)!}],receipts:[]};w.emergencyCare!.agreements.push(c);
-  fact(w,r,p,c,`${r.name}自愿为${p.name}提供24小时内最多4次现场喂养，只使用自己的饭食清水，等待独立复核及有能力孩子的单独同意。`);return null;
+  if(a.reliefFrom){
+   const old=get(w,a.reliefFrom)!;c.reliefFrom=old.id;old.reliefNotes!.find(n=>n.to===r.id)!.nextId=c.id;
+  }
+  fact(w,r,p,c,`${r.name}自愿为${p.name}提供24小时内最多4次现场喂养，只使用自己的饭食清水，等待独立复核及有能力孩子的单独同意。`+(c.reliefFrom?'本人已听过上一班的实餐交代，为新班另立原约。':''));return null;
  }
  if(a.operation==='accept'||a.operation==='review'){
   if(a.operation==='accept')c!.acceptedAt=w.minute;
@@ -157,8 +188,13 @@ export function completeEmergencyCare(w:World,r:Resident,a:EmergencyCareAction):
  });}
 export function emergencyCareOpportunities(w:World,r:Resident):FormalOpportunity[]{
  if(w.mode!=='formal'||!capable(r))return [];const out:FormalOpportunity[]=[...childHelpOpportunities(w,r)];
- const add=(label:string,a:EmergencyCareAction)=>{if(!emergencyCareReason(w,r,a))out.push({id:`child-care.${a.operation}.${a.childId??a.agreementId}.${a.reviewerId??''}`,label,action:a});};
- for(const c of w.emergencyCare?.agreements??[]){if(!members(c).includes(r.id))continue;
+ const add=(label:string,a:EmergencyCareAction)=>{if(!emergencyCareReason(w,r,a))out.push({id:`child-care.${a.operation}.${a.childId??a.agreementId}.${a.reviewerId??a.successorId??''}`,label,action:a});};
+ for(const c of w.emergencyCare?.agreements??[]){
+  if(mayDiscussNextShift(w,c)){
+   if(c.providerId===r.id)for(const other of w.residents.filter(p=>adult(w,p)&&seen(w,r,p)))add('把原班实际喂养交代给'+other.name+'，请对方在期满后考虑下一班',{type:'emergencyCare',operation:'inviteRelief',agreementId:c.id,successorId:other.id});
+   if(c.reliefNotes?.some(n=>n.to===r.id&&!n.declinedId&&!n.nextId))add('当面谢绝下一班喂养',{type:'emergencyCare',operation:'declineRelief',agreementId:c.id});
+  }
+  if(!members(c).includes(r.id))continue;
   if(w.minute<c.expiresAt&&!c.endKnownBy.includes(r.id)){
    if(r.id!==c.childId)add('拒绝、撤回或反对这份限时照护，不改变监护与财产',{type:'emergencyCare',operation:'withdraw',agreementId:c.id});
    const p=person(w,c.childId);if(p&&seen(w,r,p)){
@@ -173,7 +209,8 @@ export function emergencyCareOpportunities(w:World,r:Resident):FormalOpportunity
  }
  if(adult(w,r))for(const p of w.residents.filter(p=>minor(w,p)&&seen(w,r,p))){
   add(`为眼前严重衰弱且不能自主决定的${p.name}提供当次自有饭食清水救急，不取得连续权限`,{type:'emergencyCare',operation:'rescueMeal',childId:p.id});
-  for(const reviewer of w.residents.filter(q=>independent(w,q,p,r.id)&&seen(w,r,q)&&seen(w,q,p)))add(`自愿为${p.name}提供24小时、最多4次自有饭食清水照护，由${reviewer.name}另行独立复核，孩子有能力时另行同意`,{type:'emergencyCare',operation:'offer',childId:p.id,reviewerId:reviewer.id,step:w.emergencyCare?.nextSerial??1});
+  const prior=knownRelief(w,r,p.id);
+  for(const reviewer of w.residents.filter(q=>independent(w,q,p,r.id)&&seen(w,r,q)&&seen(w,q,p)))add((prior?'按本人听到的交代另开下一班。':'')+`自愿为${p.name}提供24小时、最多4次自有饭食清水照护，由${reviewer.name}另行独立复核，孩子有能力时另行同意`,{type:'emergencyCare',operation:'offer',childId:p.id,reviewerId:reviewer.id,step:w.emergencyCare?.nextSerial??1,...(prior?{reliefFrom:prior.id}:{})});
  }
  return out;
 }

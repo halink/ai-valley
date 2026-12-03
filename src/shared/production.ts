@@ -1,9 +1,13 @@
 import type {Inventory, Item, Vec} from './types.js';
+import type {FieldFoodPlan,FieldFoodTerms} from './field-food-plan.js';
 
-export interface ProductionAction {
+export interface ProductionAction {dishName?:string;
   type:'production';
-  operation:'saveSeed'|'plantCrop'|'clearPlot'|'claimPlot'|'repair'|'inherit'|'collectEstate'|'emergencyEstateRation'|'collectManure'|'fertilize'|'custodyOffer'|'custodyAccept'|'custodyReview'|'custodyObject'|'custodyEnd'|'custodyWater'|'custodyHarvest'|'custodyRepair'|'custodyFeedAnimal'|'custodyWaterAnimal'|'custodyCollectAnimal'|'custodySell'|'custodyBuy'|'custodyInspect';
-  custodyId?:string;
+  fieldFoodPlanId?:string;
+  fieldFoodTerms?:FieldFoodTerms;
+  titleId?:string;buyoutId?:string;unitPrice?:number;designationId?:string;jointKind?:import('./joint-titles.js').JointAsset;jointAsset?:string;
+  operation:import('./joint-titles.js').JointOperation|'planFieldFood'|'cancelFieldFood'|'collectCultivar'|'saveCultivar'|'cookCultivar'|'saveSeed'|'plantCrop'|'clearPlot'|'claimPlot'|'repair'|'inherit'|'collectEstate'|'emergencyEstateRation'|'collectManure'|'fertilize'|'custodyOffer'|'custodyAccept'|'custodyReview'|'custodyObject'|'custodyEnd'|'custodyWater'|'custodyHarvest'|'custodyRepair'|'custodyFeedAnimal'|'custodyWaterAnimal'|'custodyCollectAnimal'|'custodySell'|'custodyBuy'|'custodyInspect'|'custodyAppeal'|'custodyPetition'|'custodyDeclineWitness';
+  custodyId?:string;recordId?:string;appealStep?:import('./custody-appeal.js').CustodyAppealStep;appealVersion?:number;
   custodyAssetId?:string;
   custodyStep?:number;
   targetId?:string;
@@ -20,6 +24,7 @@ export interface ProductionAction {
   maxTotal?:number;
   plotId?:string;
   cropId?:string;
+  fieldPlan?:Array<{id:string;generation:number;replace:boolean}>;
   buildingId?:string;
   personId?:string;
   parcelId?:string;
@@ -41,6 +46,8 @@ export interface InheritanceShare {
   claimedAt:number|null;
 }
 export interface ProductionState {
+  fieldFoodPlans?:Record<string,FieldFoodPlan>;
+  jointTitles?:import('./joint-titles.js').JointTitles;
   protectedCustody?:ProtectedCustodyState;
   /** One cumulative emergency allowance per child, never reset by a day or restart. */
   emergencyFood?:Record<string,{limit:number;nutrition:number;receipts:Array<{id:string;at:number;estateId:string;parcelId:string;inventory:Inventory;nutrition:number}>}>;
@@ -74,6 +81,7 @@ export interface ProtectedCustodyScope {plots:string[];buildings:string[];animal
 export interface ProtectedCustodyRecord {
  id:string;at:number;actorId:string;operation:ProductionAction['operation'];
  materials:Inventory;goods:Inventory;coins:number;targetId:string;
+ voucher?:import('./custody-appeal.js').CustodyVoucher;appeal?:import('./custody-appeal.js').CustodyAppeal;
 }
 export interface ProtectedCustodyMandate {
  id:string;estateId:string;childId:string;providerId:string;reviewerId:string;
@@ -83,6 +91,8 @@ export interface ProtectedCustodyMandate {
  locations:Record<string,{at:Vec;inside:string|null;roomAt:Vec|null;label?:string}>;
  status:'offered'|'active'|'objected'|'ended'|'expired'|'adult'|'invalid';
  endedAt:number|null;reason:string|null;endKnownBy:string[];shareId:string|null;records:ProtectedCustodyRecord[];
+ infantGrant?:string;
+ childPetition?:{operation:'custodyWater'|'custodyRepair';targetId:string;deaths:Array<{personId:string;eventId:string}>;declinedBy:string[];events:Array<{id:string;at:number;text:string}>;qualification?:string;external?:boolean};
  handback?:{at:number;coins:number;parcelIds:string[]};
 }
 export interface ProtectedCustodySale {

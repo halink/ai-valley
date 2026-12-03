@@ -1,3 +1,4 @@
+import {exchangeDishes,dishOriginText} from './dish.js';
 import type {Action,FormalOpportunity,PersonObservation,Resident,Vec,World} from '../shared/types.js';
 import type {PersonalFoodGift,PersonalFoodGiftAction,PersonalFoodGiftAgeTerms} from '../shared/personal-food-gifts.js';
 import {isPersonalFoodGiftStop} from '../shared/personal-food-gifts.js';
@@ -7,7 +8,8 @@ import {residentialStay} from '../shared/premises.js';
 import {roomLayout,roomPath} from '../shared/rooms.js';
 import {travellingFamily,familyPassenger} from '../shared/family-relocation.js';
 import {knownAgeYears} from './time.js';
-import {socialPresence} from './relationships.js';
+import {socialSpace} from './relationships.js';
+import {canObserve} from './knowledge.js';
 import {distance,findPath,same,walkable} from './navigation.js';
 import {foodTransaction} from './food.js';
 import {routeFood} from './food-routes.js';
@@ -50,11 +52,12 @@ function physical(w:World,p:Resident){
  if(!p.inside)return p.inside===null&&p.roomAt==null&&walkable(w,p.at);
  const b=w.buildings.find(b=>b.id===p.inside);return !!b&&!!w.rooms&&point(p.roomAt)&&same(p.at,b.door)&&access(w,p,b.id)&&roomPath(roomLayout(w,b),p.roomAt,p.roomAt)!==null;
 }
-function near(w:World,a:Resident,b:Resident){
- if(!physical(w,a)||!physical(w,b)||carried(w,a)||carried(w,b)||!socialPresence(w,a,b))return false;
+export function foodHandoffSite(w:World,a:Resident,b:Resident){
+ if(!physical(w,a)||!physical(w,b)||carried(w,a)||carried(w,b)||!socialSpace(w,a,b))return false;
  if(a.inside)return true;
  const path=findPath(w,a.at,b.at,false,2);return path!==null&&path.length<=2;
 }
+function near(w:World,a:Resident,b:Resident){return canObserve(w,a)&&canObserve(w,b)&&foodHandoffSite(w,a,b);}
 function atPlace(p:Resident,l:PersonObservation){return same(p.at,l.at)&&p.inside===l.inside&&(!l.inside||!!p.roomAt&&!!l.roomAt&&same(p.roomAt,l.roomAt));}
 function binding(c:PersonalFoodGift){const original=[c.id,c.giverId,c.recipientId,c.item,c.quantity,c.receiptId,c.offeredAt,c.expiresAt];return JSON.stringify(c.ageTerms?[...original,c.ageTerms]:original);}
 const proofVersion=(c:PersonalFoodGift)=>c.ageTerms?2:1;
@@ -74,6 +77,7 @@ function localEvent(w:World,c:PersonalFoodGift,r:Resident,text:string,rule?:stri
  const e=emitEvent(w,{kind:'trade',actors:[r.id,...witnesses.filter(id=>id!==r.id)],place:{...r.at},witnesses,text,...(rule?{audit:{rule,authority:proofAuthority(c),evidence:rule.startsWith('personal-food-gift/offer@')?binding(c):JSON.stringify([binding(c),c.location]),scope:['personal-food-only'],resources:{[c.item]:c.quantity},providerId:c.giverId,termination:'不喂食、不医疗、不代理、不动用公粮'}}:{})});
  c.eventIds.push(e.id);for(const id of e.witnesses)c.knownStatus[id]=c.status;
  for(const id of e.witnesses){const p=person(w,id)!;p.revision++;p.decisionDue=Math.min(p.decisionDue,w.minute);}
+ return e;
 }
 export function personalFoodGiftReason(w:World,r:Resident,a:PersonalFoodGiftAction,atSite=false):string|null {
  if(!shape(a)||w.mode!=='formal'||!capable(w,r))return '仅由年龄已知且能自主决定和表达的在地居民处理本人有限赠粮';
@@ -167,8 +171,8 @@ export function completePersonalFoodGift(w:World,r:Resident,a:PersonalFoodGiftAc
  if(a.operation==='accept'){
   c.status='accepted';c.acceptedAt=w.minute;c.location=loc(w,r);localEvent(w,c,r,`${r.name}独立接受${c.quantity}份${itemLabels[c.item]}原赠粮，原截止不变；约在本人当前实际位置交付，不自动进食。`,`personal-food-gift/accept@${proofVersion(c)}`);return null;
  }
- const p=person(w,c.recipientId)!;routeFood(w,'person:'+r.id,'person:'+p.id,{[c.item]:c.quantity});r.inventory[c.item]=(r.inventory[c.item]??0)-c.quantity;p.inventory[c.item]=(p.inventory[c.item]??0)+c.quantity;
- c.status='delivered';c.endedAt=w.minute;w.processed.push(deliveryReceipt(c.id));localEvent(w,c,r,`${r.name}实际当面交付${c.quantity}份${itemLabels[c.item]}给${p.name}，原实物批次和腐败期限随所有权转移；未喂食、未增加健康，接收者须另选进食。`);return null;
+ const p=person(w,c.recipientId)!,dishUses=c.item==='meal'?exchangeDishes(w,r,p,c.quantity,0):[];routeFood(w,'person:'+r.id,'person:'+p.id,{[c.item]:c.quantity});r.inventory[c.item]=(r.inventory[c.item]??0)-c.quantity;p.inventory[c.item]=(p.inventory[c.item]??0)+c.quantity;
+ c.status='delivered';c.endedAt=w.minute;w.processed.push(deliveryReceipt(c.id));const event=localEvent(w,c,r,`${r.name}实际当面交付${c.quantity}份${itemLabels[c.item]}给${p.name}，原实物批次和腐败期限随所有权转移；未喂食、未增加健康，接收者须另选进食。`+dishOriginText({dishUses},w));if(dishUses.length)event.dishUses=dishUses;return null;
  });}
 export function advancePersonalFoodGifts(w:World){
  initializePersonalFoodGifts(w);

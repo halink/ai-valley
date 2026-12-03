@@ -7,6 +7,11 @@ import {same,walkable} from './navigation.js';
 export const animalNames:Record<AnimalKind,string>={chicken:'鸡',goat:'山羊',sheep:'绵羊',duck:'家鸭',cow:'牛'};
 export const animalProducts={chicken:'egg',duck:'duckEgg',goat:'milk',cow:'milk',sheep:'wool'} as const satisfies Record<AnimalKind,string>;
 
+export function livestockInsideBarn(n:Livestock,barn:World['buildings'][number]):boolean {
+ if(n.barnId!==barn.id||n.pastureId||n.carrierId||n.destinationId)return false;
+ return n.at?n.inside===barn.id&&same(n.at,barn.door):!n.inside||n.inside===barn.id;
+}
+
 /** Breeding is the existing same-enclosure husbandry action, not an implicit
  * escort between places. Missing `at` is the legacy occupied-barn representation;
  * outdoor animals must actually share a connected, registered pasture. */
@@ -56,3 +61,7 @@ export function recordLivestockDeath(w:World,animal:Livestock,detail:string):boo
   text:`${owner?owner.name+'的':'一只'}${animalNames[animal.kind]}因${detail}死亡。`});
  return true;
 }
+
+export const barnCapacity=(b:import('../shared/types.js').Building)=>Math.max(4,Math.floor(b.width*b.height/8));
+/** A pregnant resident of a barn counts for herself and one reserved offspring, also during transfer. */
+export const barnOccupancy=(w:World,id:string,except?:string)=>w.industry!.animals.filter(a=>a.id!==except&&a.status==='alive'&&(a.barnId===id||a.destinationId===id)).reduce((n,a)=>n+1+(a.pregnancy?1:0),0);

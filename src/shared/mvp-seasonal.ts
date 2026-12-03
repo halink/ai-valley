@@ -1,6 +1,6 @@
 import type {Vec} from './types.js';
 import type {Cultivar,PlantTarget} from './mvp-agriculture.js';
-export type SeasonalInspectAction={type:'mvpInspect';station:'seed'|'kitchen'};
+export type SeasonalInspectAction={type:'mvpInspect';station:'seed'|'kitchen'|'woodcraft'};
 export interface SeenSeasonalPlot {at:Vec;target:PlantTarget;cultivar:Cultivar|null;kind:'empty'|'legacy'|'climate';mature:boolean;soil:'dry'|'adequate'|null;}
 export interface SeasonalPlotReceipt {id:string;worldId:string;observerId:string;observedAt:number;observerAt:Vec;plot:SeenSeasonalPlot;}
 export interface SeasonalKnowledge {schemaVersion:1;worldId:string;observerId:string;nextSequence:number;latest:Record<string,string>;receipts:Record<string,SeasonalPlotReceipt>;}

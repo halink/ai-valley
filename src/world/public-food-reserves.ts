@@ -1,3 +1,4 @@
+import {publicFreightTermsValid} from './public-freight.js';
 import {reserveCommitted,procurementCapable} from './public-food-procurement.js';
 import type {CivicAction,CivicMeasure,PublicFoodReserve} from '../shared/civic.js';
 import type {Item,Resident,World} from '../shared/types.js';
@@ -9,6 +10,7 @@ import {routeFood} from './food-routes.js';
 import {emitEvent} from './events.js';
 import {same} from './navigation.js';
 import {DAY} from './time.js';
+import {recordReservePayment,reservePaymentReason} from './public-payment-review.js';
 
 type ReserveMeasure=Extract<CivicMeasure,{kind:'foodReserve'}>;
 type ReserveAction=Extract<CivicAction,{operation:'supplyReserve'|'openReserve'}>;
@@ -26,7 +28,15 @@ export function reserveMeasureError(w:World,m:ReserveMeasure):string|null {
  if(!w.buildings.some(b=>b.id===m.buildingId&&b.ownerId==='commons'&&b.kind==='lodge'&&b.condition>0))return '储备须有真实、完好的公共共屋';
  if(!Object.hasOwn(goods,m.item)||goods[m.item].food<=0)return '储备限完整可食口粮，不得取用水、材料或种粮';
  if(!integer(m.quantity,1,200)||!integer(m.unitPrice,1,100)||!integer(m.suppliesBudget,0,1000)||!integer(m.dailyNutrition,1,200)||!integer(m.durationDays,1,28))return '储备入库上限1–200份、报价1–100钱、采购总额0–1000钱、个人24小时额度1–200营养，期限1–28日';
- if(m.foreignProcurement){const f=m.foreignProcurement;if(!f||typeof f!=='object'||Object.keys(f).some(k=>!['merchantId','handlerId'].includes(k))||!w.foreignTrade?.merchants.some(x=>x.id===f.merchantId&&x.person.status==='alive')||!procurementCapable(w,w.residents.find(r=>r.id===f.handlerId)))return '镇外采购须明确既有商人及有能力的成年经办人';}
+ if(m.foreignProcurement){
+  const f=m.foreignProcurement,handler=w.residents.find(r=>r.id===f.handlerId);
+  if(typeof f!=='object'||Object.keys(f).some(k=>!['merchantId','handlerId','alternateId','water'].includes(k))||
+    !w.foreignTrade?.merchants.some(x=>x.id===f.merchantId&&x.person.status==='alive')||!procurementCapable(w,handler))return '镇外采购须明确既有商人及有能力的成年经办人';
+  if(f.water!==undefined&&!publicFreightTermsValid(w,handler!,f.water,m.suppliesBudget))return '公粮水运须经本人勘过的不同完好港口，且累计运费上限须在原预算以内';
+  if(f.alternateId!==undefined&&(f.alternateId===f.handlerId||!handler!.knownPeople.includes(f.alternateId)||
+    !procurementCapable(w,w.residents.find(r=>r.id===f.alternateId))))return '候补须为提议人已知的另一名成年居民，本人另行接受';
+ }
+
  if(w.civic?.reserves?.some(p=>p.buildingId===m.buildingId&&p.status==='active'&&p.expiresAt>w.minute))return '本共屋已有仍有效的储备授权';
  return null;
 }
@@ -59,14 +69,15 @@ export function completeReserveDelivery(w:World,r:Resident,a:ReserveAction):stri
  const b=w.buildings.find(b=>b.id===p!.buildingId)!,table=roomLayout(w,b).slots.find(s=>s.key==='table')!;
  if(!same(r.at,b.door)||r.inside!==b.id||!r.roomAt||!same(r.roomAt,table.at))return '须亲自到共屋室内桌台交付或启用现物';
  const reserve=p!,coins=a.operation==='supplyReserve'?a.quantity*reserve.unitPrice:0,item=reserve.item;
- if(coins>0&&!moveCoins(w,reserve.supplyAccount,'resident:'+r.id,coins,'公共储备实物采购',a.receiptId))return '储备采购付款未能完成';
+ if(coins>0&&!moveCoins(w,reserve.supplyAccount,'resident:'+r.id,coins,reservePaymentReason,a.receiptId))return '储备采购付款未能完成';
  const source=a.operation==='supplyReserve'?r.inventory:w.civic!.stores[b.id];source[item]!-=a.quantity;
  reserve.inventory[item]=(reserve.inventory[item]??0)+a.quantity;reserve.stocked+=a.quantity;
  if(a.operation==='supplyReserve'){reserve.purchased+=a.quantity;reserve.spent+=coins;w.civic!.totals.procurement+=coins;w.economy!.treasuryStock[item]=(w.economy!.treasuryStock[item]??0)+a.quantity;}
  else reserve.opened+=a.quantity;
  routeFood(w,a.operation==='supplyReserve'?'person:'+r.id:'public:'+b.id,reserveContainer(reserve.id),{[item]:a.quantity});
- reserve.receipts.push({id:a.receiptId,personId:r.id,operation:a.operation,quantity:a.quantity,coins,at:w.minute});
- emitEvent(w,{kind:'trade',actors:[r.id],place:{...b.door},roomId:b.id,roomAt:{...r.roomAt},text:`${r.name}在${b.name}桌台按已通过的储备议案${a.operation==='supplyReserve'?`实际交付自有${a.quantity}份${itemLabels[item]}，收到${coins}钱`:`将未承诺的公共${a.quantity}份${itemLabels[item]}原址分入储备` }；原批次期限不变，累计入库${reserve.stocked}/${reserve.quantityLimit}份。`});
+ const event=emitEvent(w,{kind:'trade',actors:[r.id],place:{...b.door},roomId:b.id,roomAt:{...r.roomAt},text:`${r.name}在${b.name}桌台按已通过的储备议案${a.operation==='supplyReserve'?`实际交付自有${a.quantity}份${itemLabels[item]}，收到${coins}钱`:`将未承诺的公共${a.quantity}份${itemLabels[item]}原址分入储备` }；原批次期限不变，累计入库${reserve.stocked}/${reserve.quantityLimit}份。`});
+ reserve.receipts.push({id:a.receiptId,personId:r.id,operation:a.operation,quantity:a.quantity,coins,at:w.minute,eventId:event.id});
+ if(a.operation==='supplyReserve')recordReservePayment(w,reserve,r,a.receiptId,event,a.quantity,itemLabels[item]);
  return null;
 }
 export function advanceFoodReserves(w:World):void {

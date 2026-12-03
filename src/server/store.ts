@@ -1,3 +1,7 @@
+import {assertFrontierSeasonsAdvance,validateFrontierSeasons} from '../world/frontier-seasons.js';
+import {validateRainwater} from '../world/rainwater.js';
+import {validateWetFootings} from '../world/road-wet-footing.js';
+import {frontierSpiritFacts} from '../shared/frontier-spirit.js';
 import {assertValleySpiritEffectAdvance} from '../world/valley-spirit-intervention.js';
 import {assertInitialOrdinaryFreshGenesisCommit,readInitialOrdinaryFreshGenesis,recordInitialOrdinaryFreshGenesis,type OrdinaryFreshGenesisLease} from './ordinary-fresh-genesis.js';
 import {digestOrdinaryDue,hasOrdinaryDevelopmentDue,readOrdinaryDevelopmentDue} from './ordinary-g2-development-due.js';
@@ -98,11 +102,33 @@ export interface AppendedHistory {
  events: WorldEvent[];
  processed: string[];
 }
+const publicHistoryPredicate="json_extract(e.body,'$.kind') != 'system' AND (COALESCE(json_extract(e.body,'$.observerOnly'),0)=0 OR json_type(e.body,'$.occasionId')='text' OR json_type(e.body,'$.hazardFact.disasterId')='text' OR json_type(e.body,'$.economicRecord')='object' OR json_type(e.body,'$.activityTrace')='object' OR json_type(e.body,'$.stationPassage')='object' OR json_type(e.body,'$.receptionLetter')='text' OR json_type(e.body,'$.temporaryChildStay')='text' OR json_type(e.body,'$.infantEstate')='text' OR json_type(e.body,'$.wildIntake')='object' OR json_type(e.body,'$.birthNutrition')='object' OR json_type(e.body,'$.aidRelay')='text') AND json_type(e.body,'$.audit') IS NULL AND json_type(e.body,'$.decisionProtection') IS NULL AND json_type(e.body,'$.valleySpiritEffect') IS NULL AND json_type(e.body,'$.frontierSpiritEffect') IS NULL";
 const recentFacts=180;
 const conversationMinutes=45;
-function referencedFacts(world:Pick<World,'socialAppointments'|'personalFoodGifts'|'adultPresence'|'health'|'residents'|'foreignTrade'|'funerary'|'adoption'|'familyRelocation'|'outsideAid'|'emergencyCare'|'landRights'|'regionSurveys'|'pregnancyPreparation'|'lastWishes'|'migration'>):Set<string>{
+function referencedFacts(world:Pick<World,'production'|'economy'|'civic'|'frontierSpirit'|'socialAppointments'|'personalFoodGifts'|'receptionLetters'|'infantEstatePetitions'|'mealMandates'|'adultPresence'|'health'|'residents'|'designs'|'waterSupply'|'foreignTrade'|'funerary'|'adoption'|'familyRelocation'|'outsideAid'|'emergencyCare'|'landRights'|'regionSurveys'|'pregnancyPreparation'|'lastWishes'|'migration'|'frontierHazards'|'construction'>):Set<string>{
  const people=[...world.residents,...(world.migration?.contacts.flatMap(c=>c.person?[c.person]:[])??[]),...(world.foreignTrade?.merchants.map(merchant=>merchant.person)??[])];
- return new Set([...(world.socialAppointments?.records??[]).flatMap(c=>c.eventIds),...(world.personalFoodGifts?.gifts??[]).flatMap(c=>c.eventIds),...(world.adultPresence?.records??[]).flatMap(c=>c.eventIds),...(world.health?.transports??[]).flatMap(t=>t.arrivalEventId?[t.arrivalEventId]:[]),...(world.migration?.contacts??[]).flatMap(c=>c.journey?.staged?.eventIds??[]),...(world.lastWishes?.records??[]).flatMap(c=>c.eventIds),...(world.pregnancyPreparation?.arrangements??[]).flatMap(c=>c.eventIds),...(world.regionSurveys?.surveys??[]).flatMap(s=>s.eventIds),...(world.landRights?.applications??[]).flatMap(a=>a.eventIds),...(world.landRights?.transfers?.sales??[]).flatMap(s=>s.eventIds),...(world.emergencyCare?.agreements??[]).flatMap(c=>c.receipts.map(r=>r.eventId)),...(world.emergencyCare?.helpNotices??[]).flatMap(n=>n.eventIds),...(world.outsideAid?.visitorJourneys??[]).flatMap(j=>j.eventIds),...(world.outsideAid?.notices??[]).flatMap(n=>n.eventIds),...(world.outsideAid?.deliveries??[]).flatMap(d=>d.eventIds),...(world.familyRelocation?.agreements??[]).flatMap(c=>[...c.signatures.map(s=>s.eventId),...(c.revocations??[]).map(s=>s.eventId),...c.members.flatMap(m=>m.arrivalEventId?[m.arrivalEventId]:[])]),...(world.funerary?.notices??[]).flatMap(n=>[n.eventId,n.sourceEventId]),...(world.adoption?.agreements??[]).flatMap(c=>[...c.signatures.map(s=>s.eventId),...(c.registrationEventId?[c.registrationEventId]:[])]),...people.flatMap(r=>[...r.memories.map(m=>m.eventId),...(r.foodSourceKnowledge?.heard??[]).map(c=>c.eventId),...(r.foodSourceKnowledge?.shared??[]).map(c=>c.eventId),...r.relations.flatMap(t=>t.lastInterpretation?[t.lastInterpretation.sourceEventId,t.lastInterpretation.recordEventId]:[]),...Object.values(r.partnerDeathNotices??{}).flatMap(k=>[k.eventId,k.sourceEventId]),...Object.values(r.deathKnowledge??{}).flatMap(k=>[k.eventId,...(k.location?[k.location.eventId]:[])])]),...(world.funerary?.certificates??[]).flatMap(c=>[c.proofEventId,c.registrationEventId])]);
+ const custody=(world.production?.protectedCustody?.mandates??[]).flatMap(c=>[...(c.childPetition?.events.map(e=>e.id)??[]),...(c.childPetition?.deaths.map(p=>p.eventId)??[]),...c.records.flatMap(k=>k.voucher?[k.voucher.eventId,...(k.appeal?.history.map(h=>h.id)??[]),...(k.appeal?.paper?.arrivalFact?[k.appeal.paper.arrivalFact]:[])]:[])]);
+ const openCreditReceipts=new Set(world.civic?.paymentTickets?.flatMap(t=>t.kind==='reserveCredit'&&(!t.review||t.review.status==='open')?[t.creditId]:[])??[]);
+ const creditFacts=(world.civic?.reserveCredits??[]).flatMap(c=>c.status==='owed'||openCreditReceipts.has(c.id)?c.eventIds:[]);
+ const reserveShopFacts=(world.civic?.reserves??[]).flatMap(p=>p.receipts.flatMap(r=>r.shopPayment?[r.eventId,r.shopPayment.pickupEventId].filter((id):id is string=>!!id):[]));
+ for(const c of world.civic?.reserveShopCargo??[])if(c.pickupEventId&&(c.status==='carried'||c.status==='sealed'))reserveShopFacts.push(c.pickupEventId);
+ const freightSplitFacts=(world.foreignTrade?.shipments??[]).flatMap(s=>s.split?[s.split.eventId]:[]);
+  const designTeachingFacts=(world.designs?.records??[]).flatMap(d=>(d.teaching??[]).map(t=>t.eventId));
+ const liveWaterReceipts=new Set((world.waterSupply?.vessels??[]).flatMap(v=>v.amount>0?[v.springReceipt,v.rawReceipt].filter(Boolean):[]));
+ const flumeFacts=(world.designs?.irrigations??[]).flatMap(v=>[v.eventId,...(v.spring?[v.spring.eventId]:[]),...(v.rawOrigin?[v.rawOrigin.eventId]:[])]);
+ for(const p of world.construction?.projects??[])if(p.wetFootingReceipt){
+  flumeFacts.push(p.wetFootingReceipt.eventId);
+  if(p.wetFootingReceipt.origin)flumeFacts.push(p.wetFootingReceipt.origin.eventId);
+ }
+ for(const r of world.waterSupply?.receipts??[])if(r.eventId&&liveWaterReceipts.has(r.id))flumeFacts.push(r.eventId);
+ const reliefFacts=(world.emergencyCare?.agreements??[]).flatMap(c=>(c.reliefNotes??[]).flatMap(n=>[n.eventId,n.sourceMeal,...(n.declinedId?[n.declinedId]:[])]));
+ const bridgeFacts=people.flatMap(r=>(r.bridgeKnowledge??[]).flatMap(k=>[k.eventId,...(k.heard?[k.heard.eventId]:[]),...(k.personallySeen?[k.personallySeen.eventId]:[])]));
+ const recovery=world.pregnancyPreparation;
+ const laborFacts=(recovery?.experiment?.labors??[]).flatMap(c=>[c.startId,...[c.meal?.eventId,c.birth?.id,c.birth?.recordId,c.endedByDeath?.deathId,c.endedByDeath?.recordId].filter((id):id is string=>!!id)]);
+ const recoveryFacts=(recovery?.recoveries??[]).flatMap(c=>[c.birth.id,...c.events.map(e=>e.id),...[c.meal?.id,c.meal?.dishId,c.water?.id].filter((id):id is string=>!!id)]);
+ const waterRescueFacts=(world.frontierHazards?.waterRescues??[]).flatMap(c=>[c.damageEventId,...c.eventIds]);
+ const marketCargoFacts=(world.economy?.marketCargo??[]).flatMap(c=>c.eventIds);
+ return new Set([...marketCargoFacts,...waterRescueFacts,...bridgeFacts,...custody,...freightSplitFacts,...designTeachingFacts,...creditFacts,...reserveShopFacts,...flumeFacts,...reliefFacts,...(recovery?.birthRecords??[]).map(b=>b.id),...recoveryFacts,...laborFacts,...(world.civic?.paymentTickets??[]).filter(t=>!t.review||t.review.status==='open').map(t=>t.sourceFact),...frontierSpiritFacts(world),...(world.socialAppointments?.records??[]).flatMap(c=>c.eventIds),...(world.personalFoodGifts?.gifts??[]).flatMap(c=>c.eventIds),...(world.emergencyCare?.childStays??[]).flatMap(s=>s.facts),...(world.infantEstatePetitions??[]).flatMap(p=>[...p.history.map(f=>f.id),...p.proofs.map(f=>f.eventId)]),...(world.receptionLetters??[]).flatMap(m=>m.facts),...(world.mealMandates??[]).flatMap(c=>c.eventIds),...(world.adultPresence?.records??[]).flatMap(c=>c.eventIds),...(world.health?.transports??[]).flatMap(t=>t.arrivalEventId?[t.arrivalEventId]:[]),...(world.migration?.regionalRescues??[]).flatMap(h=>h.facts.map(f=>f.id)),...(world.migration?.contacts??[]).flatMap(c=>c.journey?.staged?.eventIds??[]),...(world.lastWishes?.records??[]).flatMap(c=>c.eventIds),...(world.pregnancyPreparation?.arrangements??[]).flatMap(c=>c.eventIds),...(world.regionSurveys?.surveys??[]).flatMap(s=>s.eventIds),...(world.landRights?.applications??[]).flatMap(a=>a.eventIds),...(world.landRights?.leases??[]).flatMap(l=>l.facts.map(f=>f.id)),...(world.landRights?.partitions??[]).flatMap(a=>a.eventIds),...(world.economy?.consignments??[]).flatMap(c=>c.eventIds),...(world.landRights?.transfers?.sales??[]).flatMap(s=>s.eventIds),...(world.emergencyCare?.agreements??[]).flatMap(c=>c.receipts.map(r=>r.eventId)),...(world.emergencyCare?.helpNotices??[]).flatMap(n=>n.eventIds),...(world.outsideAid?.visitorJourneys??[]).flatMap(j=>j.eventIds),...(world.outsideAid?.notices??[]).flatMap(n=>n.eventIds),...(world.outsideAid?.deliveries??[]).flatMap(d=>d.eventIds),...(world.familyRelocation?.agreements??[]).flatMap(c=>[...c.signatures.map(s=>s.eventId),...(c.revocations??[]).map(s=>s.eventId),...c.members.flatMap(m=>m.arrivalEventId?[m.arrivalEventId]:[])]),...(world.funerary?.notices??[]).flatMap(n=>[n.eventId,n.sourceEventId]),...(world.adoption?.agreements??[]).flatMap(c=>[...c.signatures.map(s=>s.eventId),...(c.registrationEventId?[c.registrationEventId]:[])]),...people.flatMap(r=>[...r.memories.map(m=>m.eventId),...(r.foodSourceKnowledge?.heard??[]).map(c=>c.eventId),...(r.foodSourceKnowledge?.shared??[]).map(c=>c.eventId),...r.relations.flatMap(t=>t.lastInterpretation?[t.lastInterpretation.sourceEventId,t.lastInterpretation.recordEventId]:[]),...Object.values(r.partnerDeathNotices??{}).flatMap(k=>[k.eventId,k.sourceEventId]),...Object.values(r.deathKnowledge??{}).flatMap(k=>[k.eventId,...(k.location?[k.location.eventId]:[])])]),...(world.funerary?.certificates??[]).flatMap(c=>[c.proofEventId,c.registrationEventId])]);
 }
 
 /** Keep the observer window, all recent conversation partners and evidence for living memories. */
@@ -403,6 +429,9 @@ export class WorldStore {
    this.separateLedgers.add(world.id);
   }
   this.readFormalBerryArchive(world as World);
+  validateFrontierSeasons(world as World);
+  validateRainwater(world as World);
+  validateWetFootings(world as World);
   return world as World;
  }
  private encode(world:World):Buffer {
@@ -565,6 +594,9 @@ export class WorldStore {
   if(!this.seasonalModel&&world.mvpSeasonalModelVersion!==undefined)throw Error('seasonal_model_store_required');
  }
  commit(world:World,previousRevision:number|null,appended?:AppendedHistory,seasonalLedger?:SeasonalLedger):void{
+  validateFrontierSeasons(world);
+  validateRainwater(world);
+  validateWetFootings(world);
   this.commitTransaction(world,previousRevision,appended,seasonalLedger);
  }
  readOrdinaryNativeShelterAtHead(world:World){
@@ -1077,8 +1109,13 @@ export class WorldStore {
    const ids=this.db.prepare('SELECT id FROM worlds ORDER BY rowid LIMIT 2').all();
    if(ids.length>1||ids.length===1&&ids[0].id!==world.id)throw Error('disposable_native_rules_world_changed');
   }
+  // The dedicated local launcher seeds one town per file. Two simultaneous first
+  // launches select different UUIDs, so the check must share the write transaction.
+  if(previousRevision===null&&world.mode==='formal'&&world.id.startsWith('valley-frontier-local-')&&
+     this.db.prepare('SELECT 1 FROM worlds WHERE id<>? LIMIT 1').get(world.id))throw Error('frontier_save_already_initialized');
   const row=this.db.prepare('SELECT revision,state FROM worlds WHERE id=?').get(world.id) as {revision:number;state:string|Uint8Array}|undefined;
   const stored=row?this.decodeWorldBody(row.state):null;
+  if(stored)assertFrontierSeasonsAdvance(stored as unknown as World,world);
   if(stored){if(stored.schemaVersion===3&&world.schemaVersion!==3)throw Error('shelter_schema_downgrade');if(stored.mvpSeasonalModelVersion===1&&(!this.seasonalModel||world.mvpSeasonalModelVersion!==1))throw Error('seasonal_model_dependency_downgrade');assertSeasonalKnowledgeAdvance(stored as unknown as World,world);if(Object.prototype.hasOwnProperty.call(stored,'mvpPreservation')&&!world.mvpPreservation)throw Error('preservation_dependency_downgrade');if(Object.prototype.hasOwnProperty.call(stored,'mvpSoil')&&(!world.mvpSoil||(world.mvpClimate?.schemaVersion??0)<2))throw Error('soil_dependency_downgrade');if(Object.prototype.hasOwnProperty.call(stored,'mvpAgriculture')&&(!world.mvpAgriculture||world.mvpClimate?.schemaVersion!==3))throw Error('agriculture_dependency_downgrade');if(!this.allowMvpClimate)rejectMvpClimateForModels(stored);}
   if((row?.revision??null)!==previousRevision)throw new Error('stale_world_revision');
   assertValleySpiritEffectAdvance(stored as unknown as World|null,world);
@@ -1119,23 +1156,56 @@ export class WorldStore {
   const world=this.loadForRuntime();if(!world)throw new Error('daily_snapshot_world_missing');
   return this.dailySnapshots.report(world);
  }
+ enableFrontierSpiritReceipts():void{
+  this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS frontier_spirit_commands ON events(world_id,json_extract(body,'$.frontierSpiritEffect.commandId')) WHERE json_type(body,'$.frontierSpiritEffect')='object'");
+ }
+ frontierSpiritReceipt(worldId:string,commandId:string):WorldEvent|undefined{
+  const row=this.db.prepare("SELECT body FROM events WHERE world_id=? AND json_type(body,'$.frontierSpiritEffect')='object' AND json_extract(body,'$.frontierSpiritEffect.commandId')=?").get(worldId,commandId) as {body:string}|undefined;
+  return row?JSON.parse(row.body) as WorldEvent:undefined;
+ }
  history(worldId:string,before:number,limit=100):WorldEvent[]{
   if(this.developerSpiritFixtureOwner)rejectSealedAgedBirthOnGenericPath(this.db);
   const rows=this.db.prepare('SELECT body FROM events WHERE world_id=? AND at<? ORDER BY at DESC,id DESC LIMIT ?').all(worldId,before,Math.min(200,limit)) as Array<{body:string}>;
   return rows.map(row=>JSON.parse(row.body));
  }
- historyPage(worldId:string,input:HistoryQuery={}):HistoryPage {
+ journalBounds(worldId:string):{oldestMinute:number|null;head:number}{
+  if(this.developerSpiritFixtureOwner)rejectSealedAgedBirthOnGenericPath(this.db);
+  const oldest=this.db.prepare('SELECT at FROM events WHERE world_id=? AND at>=0 AND at<=? ORDER BY at LIMIT 1').get(worldId,Number.MAX_SAFE_INTEGER) as {at:number}|undefined;
+  const latest=this.db.prepare('SELECT rowid FROM events WHERE world_id=? ORDER BY rowid DESC LIMIT 1').get(worldId) as {rowid:number}|undefined;
+  return {oldestMinute:oldest?.at??null,head:latest?.rowid??0};
+ }
+ *journalDay(worldId:string,from:number,to:number,head:number):Iterable<WorldEvent>{
+  if(this.developerSpiritFixtureOwner)rejectSealedAgedBirthOnGenericPath(this.db);
+  // Use the existing world/time index; never materialize the entire ledger.
+  const rows=this.db.prepare('SELECT body FROM events WHERE world_id=? AND at>=? AND at<? AND rowid<=? ORDER BY at DESC,rowid DESC').iterate(worldId,from,to,head);
+  for(const row of rows)yield JSON.parse(row.body as string) as WorldEvent;
+ }
+ publicHistoryEvent(worldId:string,eventId:string):WorldEvent|undefined {
+  if(this.developerSpiritFixtureOwner)rejectSealedAgedBirthOnGenericPath(this.db);
+  const row=this.db.prepare('SELECT body FROM events e WHERE e.world_id=? AND e.id=? AND '+publicHistoryPredicate).get(worldId,eventId) as {body:string}|undefined;
+  return row?JSON.parse(row.body) as WorldEvent:undefined;
+ }
+ historyPage(worldId:string,input:HistoryQuery={},afterSequence=0):HistoryPage {
   if(this.developerSpiritFixtureOwner)rejectSealedAgedBirthOnGenericPath(this.db);
   const q=normalizeHistory(input),key=historyKey(q),before=readHistoryCursor(q.cursor,worldId,key);
   const identity=q.animalId??q.personId,table=q.animalId?'event_animals':'event_people',column=q.animalId?'animal_id':'person_id';
   const source=identity?`${table} p JOIN events e ON e.id=p.event_id AND e.world_id=p.world_id`:'events e',sequence=identity?'p.event_seq':'e.rowid',where=identity?['p.world_id=?',`p.${column}=?`,'p.event_seq<?']:['e.world_id=?','e.rowid<?'],args:Array<string|number>=identity?[worldId,identity,before]:[worldId,before];
+  if(afterSequence>0){where.push(sequence+'>?');args.push(afterSequence);}
   if(q.animalId&&q.personId){where.push('EXISTS (SELECT 1 FROM event_people person WHERE person.world_id=e.world_id AND person.event_id=e.id AND person.person_id=?)');args.push(q.personId);}
-  if(q.disasterId){where.push("json_type(e.body,'$.hazardFact.disasterId')='text' AND json_extract(e.body,'$.hazardFact.disasterId')=?");args.push(q.disasterId);}
+  if(q.dishId){where.push("(json_extract(e.body,'$.dishBatch.origin.eventId')=? OR EXISTS(SELECT 1 FROM json_each(e.body,'$.dishUses') u WHERE json_extract(u.value,'$.origin.eventId')=?))");args.push(q.dishId,q.dishId);}
+  if(q.disasterId){where.push("(json_extract(e.body,'$.hazardFact.disasterId')=? OR json_extract(e.body,'$.activityTrace.disasterId')=?)");args.push(q.disasterId,q.disasterId);}
   if(q.kind){where.push("json_extract(e.body,'$.kind')=?");args.push(q.kind);}
+  if(q.timelineOnly)where.push("json_type(e.body,'$.activityTrace')='object'");
+  if(q.planId){where.push("json_extract(e.body,'$.activityTrace.planId')=?");args.push(q.planId);}
+  if(q.occasionId){
+   where.push("(json_extract(e.body,'$.occasionId')=? OR (json_extract(e.body,'$.kind')='conversation' AND json_extract(e.body,'$.conversationId')=?))");
+   args.push(q.occasionId,q.occasionId);
+  }
   if(q.conversationId){where.push("json_extract(e.body,'$.conversationId')=?");args.push(q.conversationId);}
   if(q.q){where.push("json_extract(e.body,'$.text') LIKE ? ESCAPE '\\'");args.push('%'+q.q.replace(/[\\%_]/g,c=>'\\'+c)+'%');}
   if(q.from!==undefined){where.push('e.at>=?');args.push(q.from);}if(q.to!==undefined){where.push('e.at<?');args.push(q.to);}
   if(q.populationOnly)where.push("json_extract(e.body,'$.populationChange') IS NOT NULL");
+  if(q.publicOnly)where.push(publicHistoryPredicate);
   if(q.waterOnly)where.push("json_extract(e.body,'$.waterSupply.version') = 1");
   args.push(q.limit+1);const rows=this.db.prepare('SELECT '+sequence+' AS seq,e.body FROM '+source+' WHERE '+where.join(' AND ')+' ORDER BY '+sequence+' DESC LIMIT ?').all(...args) as Array<{seq:number;body:string}>;
   const hasMore=rows.length>q.limit,selected=rows.slice(0,q.limit);return {worldId,events:selected.map(row=>JSON.parse(row.body)),hasMore,nextCursor:hasMore?makeHistoryCursor(selected.at(-1)!.seq,worldId,key):null};

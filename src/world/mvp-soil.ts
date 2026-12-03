@@ -31,9 +31,12 @@ export function worldSoilRatesAt(w:World,sampleUs:string,proofThrough?:bigint):S
 }
 function initial():SoilAmounts {return {water:(50n*D).toString(),snow:'0',initial:(50n*D).toString(),rainIn:'0',snowIn:'0',melt:'0',irrigation:'0',evaporation:'0',drainage:'0'};}
 function checkAmounts(a:SoilAmounts,agriculture=false):void {
- if(!keys(a,agriculture?[...SOIL_KEYS,'cropUse']:SOIL_KEYS))throw Error('soil_invalid_amounts');
+ const hasSpirit=owns(a,'spiritWater');
+ if(!keys(a,[...SOIL_KEYS,...(agriculture?['cropUse']:[]),...(hasSpirit?['spiritWater']:[])]))throw Error('soil_invalid_amounts');
  const n=Object.fromEntries(SOIL_KEYS.map(k=>[k,integer(a[k])])) as Record<typeof SOIL_KEYS[number],bigint>;
- if(n.initial!==50n*D||n.water>100n*D||n.snowIn-n.melt!==n.snow||n.initial+n.rainIn+n.melt+n.irrigation-n.evaporation-n.drainage-(agriculture?integer(a.cropUse):0n)!==n.water)throw Error('soil_balance_mismatch');
+ const spirit=hasSpirit?integer(a.spiritWater):0n;
+ if(hasSpirit&&spirit<=0n)throw Error('soil_invalid_amounts');
+ if(n.initial!==50n*D||n.water>100n*D||n.snowIn-n.melt!==n.snow||n.initial+n.rainIn+n.melt+n.irrigation+spirit-n.evaporation-n.drainage-(agriculture?integer(a.cropUse):0n)!==n.water)throw Error('soil_balance_mismatch');
 }
 function cell(seed:number,at:bigint):{gridUs:string;sampleUs:string;cellEndUs:string} {
  const g=grid(at),end=g+GRID;
@@ -81,14 +84,14 @@ export function validateMvpSoil(w:World,minute=w.minute):void {
    if((input===null?saved!==null:!keys(saved,['instanceId','temperatureFactor','progress','target']))||!!input!==!!saved||input&&saved&&(input.instanceId!==saved.instanceId||input.temperatureFactor!==saved.temperatureFactor||input.target!==saved.target||coupled!.progress!==input.progress)||computed.cropUse!==p.current.cropUse)throw Error('soil_crop_prefix_mismatch');
    if(input&&saved&&coupled!.matureAtOffset!==null){const mature=agriculturePlot(w,p.plotId)!.instance!.maturedUs;if(mature===null||(coupled!.matureAtOffset==='0'?integer(mature)>start:integer(mature)!==start+integer(coupled!.matureAtOffset)))throw Error('agriculture_maturity_time_mismatch');}
   }
-  if(SOIL_KEYS.some(k=>computed[k]!==p.current[k]))throw Error('soil_prefix_mismatch');
+  if(SOIL_KEYS.some(k=>computed[k]!==p.current[k])||owns(computed,'spiritWater')!==owns(p.current,'spiritWater')||computed.spiritWater!==p.current.spiritWater)throw Error('soil_prefix_mismatch');
  }
  for(const event of w.events)if(event.soilWater){const receipt=s.waterReceipts[event.soilWater.executionId];if(!receipt||receipt.eventId!==event.id)throw Error('soil_orphan_water_event');}
  const active=new Set<string>();
  for(const r of w.residents){const a=r.activity;if(!a)continue;if(a.action.type!=='water'){if(a.mvpWaterExecutionId!==undefined)throw Error('soil_unexpected_execution_id');continue;}
   const id=a.mvpWaterExecutionId;if(executionNumber(id)>=next||active.has(id!)||owns(s.waterReceipts,id!))throw Error('soil_invalid_active_execution');active.add(id!);
  }
- const totals=new Map<string,bigint>(),eventIndex=new Map(w.events.map(event=>[event.id,event]));
+ const totals=new Map<string,bigint>(),spiritTotals=new Map<string,bigint>(),eventIndex=new Map(w.events.map(event=>[event.id,event]));
  if(eventIndex.size!==w.events.length)throw Error('soil_duplicate_event_id');
  for(const [id,receipt]of Object.entries(s.waterReceipts)){
   if(executionNumber(id)>=next||!keys(receipt,['executionId','actorId','plotId','atUs','eventId'])||receipt.executionId!==id||typeof receipt.actorId!=='string'||!w.residents.some(r=>r.id===receipt.actorId)||!ids.has(receipt.plotId)||typeof receipt.eventId!=='string'||!receipt.eventId.startsWith(w.id+':event:')||parseClimateUs(receipt.atUs)<adopted||parseClimateUs(receipt.atUs)>last)throw Error('soil_invalid_receipt');
@@ -96,7 +99,21 @@ export function validateMvpSoil(w:World,minute=w.minute):void {
   if(!/^[1-9][0-9]*$/.test(suffix)||BigInt(suffix)>BigInt(w.revision)||!event||event.kind!=='action'||event.actors.length!==1||event.actors[0]!==receipt.actorId||minuteToClimateUs(event.at)!==receipt.atUs||!keys(event.soilWater,['executionId','plotId','actorId','amount'])||event.soilWater?.executionId!==id||event.soilWater.plotId!==receipt.plotId||event.soilWater.actorId!==receipt.actorId||event.soilWater.amount!=='30')throw Error('soil_receipt_event_mismatch');
   totals.set(receipt.plotId,(totals.get(receipt.plotId)??0n)+30n*D);
  }
- for(const p of s.plots)if(integer(p.current.irrigation)!==(totals.get(p.plotId)??0n))throw Error('soil_irrigation_receipt_mismatch');
+ for(const event of w.events){
+  const f=event.valleySpiritEffect;
+  if(f?.effect.type!=='soil.water')continue;
+  if(!Number.isFinite(event.at)||event.at>minute)continue;
+  const atUs=parseClimateUs(minuteToClimateUs(event.at));
+  if(atUs<adopted)continue;
+  if(!Number.isSafeInteger(f.effect.amount)||f.effect.amount<1||f.effect.amount>100||!ids.has(f.effect.targetId))throw Error('soil_invalid_spirit_water_event');
+  spiritTotals.set(f.effect.targetId,(spiritTotals.get(f.effect.targetId)??0n)+BigInt(f.effect.amount)*D);
+ }
+ for(const p of s.plots){
+  if(integer(p.current.irrigation)!==(totals.get(p.plotId)??0n))throw Error('soil_irrigation_receipt_mismatch');
+  const expectedSpirit=spiritTotals.get(p.plotId)??0n;
+  const actualSpirit=owns(p.current,'spiritWater')?integer(p.current.spiritWater):0n;
+  if(actualSpirit!==expectedSpirit||(expectedSpirit>0n)!==owns(p.current,'spiritWater'))throw Error('soil_spirit_water_receipt_mismatch');
+ }
  validateMvpAgriculture(w);
 }
 export function allocateSoilWaterExecution(w:World,a:Activity):void {
@@ -150,10 +167,23 @@ export function settleSoilWater(w:World,actorId:string,a:Activity,plotId:string,
  p.current={...p.current,water:(amount>cap?cap:amount).toString(),irrigation:(integer(p.current.irrigation)+30n*D).toString(),drainage:(integer(p.current.drainage)+(amount>cap?amount-cap:0n)).toString()};
  const id=a.mvpWaterExecutionId!;s.waterReceipts[id]={executionId:id,actorId,plotId,atUs:s.lastUs,eventId};newSegment(w,p,parseClimateUs(s.lastUs));
 }
+/** Divine moisture replenishment with explicit provenance, separate from resident irrigation. */
+export function applySpiritSoilWater(w:World,plotId:string,amount:number):{before:number;after:number} {
+ const s=w.mvpSoil;
+ if(!s||!Number.isSafeInteger(amount)||amount<1||amount>100||s.lastUs!==minuteToClimateUs(w.minute))throw Error('soil_spirit_water_invalid');
+ const p=s.plots.find(x=>x.plotId===plotId);
+ if(!p)throw Error('soil_missing_plot');
+ const prev=integer(p.current.water),delta=BigInt(amount)*D,cap=100n*D,unbounded=prev+delta,next=unbounded>cap?cap:unbounded;
+ const extraDrain=unbounded>cap?unbounded-cap:0n,prevSpirit=owns(p.current,'spiritWater')?integer(p.current.spiritWater):0n;
+ p.current={...p.current,water:next.toString(),spiritWater:(prevSpirit+delta).toString(),drainage:(integer(p.current.drainage)+extraDrain).toString()};
+ newSegment(w,p,parseClimateUs(s.lastUs));
+ const display=(v:bigint)=>Number((v*1000n+D/2n)/D)/1000;
+ return {before:display(prev),after:display(next)};
+}
 export function soilObservation(w:World):MvpSoilObservation|undefined {
  if(!w.mvpSoil)return;
  const display=(s:string)=>Number((integer(s)*1000n+D/2n)/D)/1000;
- return {schemaVersion:w.mvpSoil.schemaVersion,denominator:D.toString(),atUs:w.mvpSoil.lastUs,plots:w.mvpSoil.plots.map(p=>({plotId:p.plotId,paw:display(p.current.water),snowWater:display(p.current.snow),initialPaw:50,rainIn:display(p.current.rainIn),snowIn:display(p.current.snowIn),melt:display(p.current.melt),irrigation:display(p.current.irrigation),evaporation:display(p.current.evaporation),drainage:display(p.current.drainage),cropUse:display(p.current.cropUse??'0'),exact:{...p.current}}))};
+ return {schemaVersion:w.mvpSoil.schemaVersion,denominator:D.toString(),atUs:w.mvpSoil.lastUs,plots:w.mvpSoil.plots.map(p=>({plotId:p.plotId,paw:display(p.current.water),snowWater:display(p.current.snow),initialPaw:50,rainIn:display(p.current.rainIn),snowIn:display(p.current.snowIn),melt:display(p.current.melt),irrigation:display(p.current.irrigation),spiritWater:display(p.current.spiritWater??'0'),evaporation:display(p.current.evaporation),drainage:display(p.current.drainage),cropUse:display(p.current.cropUse??'0'),exact:{...p.current}}))};
 }
 
 /** Historical maturity proof uses the same deterministic cell and conserved units. */

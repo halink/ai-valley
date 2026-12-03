@@ -1,10 +1,28 @@
 import {goods,itemKeys} from '../shared/items.js';
-import type {Resident,World} from '../shared/types.js';
+import type {Resident,ValleySpiritGuardianScope,World} from '../shared/types.js';
+import {frontierThirst} from './frontier-seasons.js';
 import {mvpResourceItem} from './mvp-resources.js';
 import type {ValleySpiritEffect} from './valley-spirit-intervention.js';
+import {effectiveGuardianScope} from './valley-spirit-s3.js';
+import {spiritGuardState} from '../shared/frontier-spirit.js';
 
 export const GUARDIAN_INTERVAL=60,GUARDIAN_COOLDOWN=360;
 type Candidate={effect:ValleySpiritEffect;category:string;target:string;severity:number};
+
+export function guardianScopeAllows(w:World,scope:ValleySpiritGuardianScope|undefined,effect:ValleySpiritEffect):boolean {
+ const s=effectiveGuardianScope(scope);
+ if(effect.type==='resident.body'&&effect.field==='health')return s.health;
+ if(effect.type==='building.repair')return s.building;
+ if(effect.type==='resource.create'){
+  if(w.residents.some(r=>r.id===effect.targetId)){
+   if(effect.item==='water')return s.thirst;
+   if(effect.item==='berry')return s.hunger;
+   return false;
+  }
+  return s.ecology;
+ }
+ return false;
+}
 
 export function guardianReliefKey(effect:ValleySpiritEffect):string|undefined {
  if(effect.type==='resident.body'&&effect.field==='health')return `${effect.targetId}:body:health`;
@@ -27,44 +45,56 @@ function nutrition(r:Resident):number|null {
  return Number.isFinite(total)?total:null;
 }
 
+/** A patrol can observe these conditions regardless of permission to intervene. */
+export function residentReliefNeeds(w:World,r:Resident) {
+ const thirst=w.mvpDrinking?.thirst[r.id]??frontierThirst(w,r),water=r.inventory.water??0,food=nutrition(r);
+ return {
+  thirstLevel:thirst??0,
+  health:Number.isFinite(r.health)&&r.health>0&&r.health<=25,
+  thirst:typeof thirst==='number'&&Number.isFinite(thirst)&&thirst>=80&&Number.isFinite(water)&&water>=0&&water<1,
+  hunger:Number.isFinite(r.hunger)&&r.hunger>=80&&food!==null&&food<12,
+ };
+}
+
 /** One deterministic conservative candidate. Both the clock scheduler and
  * the authoritative effect writer use the same current-world policy. */
 export function selectGuardianRelief(w:World):ValleySpiritEffect|undefined {
- if(!w.valleySpiritGuard?.enabled||w.clock.paused)return;
+ const authorization=spiritGuardState(w);
+ if(!authorization?.enabled||w.clock.paused)return;
  const recent=new Set<string>();
  for(const event of w.events){
-  const f=event.valleySpiritEffect;
+  const f=event.valleySpiritEffect??event.frontierSpiritEffect;
   if(f?.origin!=='guardian'||event.at<=w.minute-GUARDIAN_COOLDOWN)continue;
   // A guardian step cannot run again before the actual check cadence, even
   // if a caller forgot to preserve the check marker.
   if(event.at>w.minute-GUARDIAN_INTERVAL)return;
   const key=guardianReliefKey(f.effect);if(key)recent.add(key);
  }
+ const scope=effectiveGuardianScope(authorization.scope);
  const out:Candidate[]=[],living=w.residents.filter(r=>r.status==='alive'&&r.health>0&&r.residency!=='outside'&&!r.regionalLocation);
  const offer=(target:string,category:string,severity:number,effect:ValleySpiritEffect)=>{
   if(!recent.has(`${target}:${category}`))out.push({target,category,severity,effect});
  };
  for(const r of living){
-  if(Number.isFinite(r.health)&&r.health<=25)
+  const needs=residentReliefNeeds(w,r);
+  if(scope.health&&needs.health)
    offer(r.id,'body:health',1000+25-r.health,{type:'resident.body',targetId:r.id,field:'health',value:guardianIncrease(r.health,15,40)});
-  const thirst=w.mvpDrinking?.thirst[r.id],water=r.inventory.water??0;
-  if(typeof thirst==='number'&&Number.isFinite(thirst)&&thirst>=80&&Number.isFinite(water)&&water>=0&&water<1)
-   offer(r.id,'resource:water',600+thirst,{type:'resource.create',targetId:r.id,item:'water',amount:1});
-  const food=nutrition(r);
-  if(Number.isFinite(r.hunger)&&r.hunger>=80&&food!==null&&food<12)
+  if(scope.thirst&&needs.thirst)
+   offer(r.id,'resource:water',600+needs.thirstLevel,{type:'resource.create',targetId:r.id,item:'water',amount:1});
+  if(scope.hunger&&needs.hunger)
    offer(r.id,'resource:berry',500+r.hunger,{type:'resource.create',targetId:r.id,item:'berry',amount:2});
  }
- for(const b of w.buildings){
+ if(scope.building)for(const b of w.buildings){
   if(Number.isFinite(b.condition)&&b.condition>=0&&b.condition<40)
    offer(b.id,'building',200+40-b.condition,{type:'building.repair',targetId:b.id,condition:guardianIncrease(b.condition,10,50)});
  }
  // Restore an existing natural source only when the corresponding valley
  // stock is also low; never refill a one-off site or a blocked flood source.
- if(living.length){
+ if(scope.ecology&&living.length){
   const waterTotal=w.resources.filter(r=>r.kind==='spring').reduce((n,r)=>n+r.amount,0);
   const foodTotal=w.resources.filter(r=>r.kind==='bush').reduce((n,r)=>n+r.amount*goods[mvpResourceItem(w,r)].food,0);
   for(const source of w.resources){
-   if(source.id.startsWith('valley-spirit-resource:')||source.floodDamage&&source.floodDamage.clearedAt===null||
+   if(source.id.startsWith('valley-spirit-resource:')||source.id.startsWith('frontier-spirit-source:')||source.floodDamage&&source.floodDamage.clearedAt===null||
     !Number.isSafeInteger(source.amount)||source.amount<0||!Number.isSafeInteger(source.max)||source.max<=0||source.amount>=source.max||
     source.amount>Math.max(0,Math.min(2,Math.floor(source.max*.1))))continue;
    const item=mvpResourceItem(w,source),need=item==='water'?Number.isFinite(waterTotal)&&waterTotal<=living.length*2:

@@ -1,3 +1,4 @@
+import {queueChanges,updateQueue,reserveDecision,sendDecision,finishDecision,interruptDecisions,failureReason} from './resident-decision-log.js';
 import {observerSocialAppointmentEvent} from '../shared/social-appointments.js';
 import {rejectMvpClimateForModels} from '../world/mvp-climate-state.js';
 import {mvpObservation} from './mvp-observation.js';
@@ -8,6 +9,7 @@ import {nextDailyBoundary,checkedDailySnapshotConfig,type DailySnapshotConfig} f
 import {hasCareWithdrawal,careWithdrawalOnly} from '../world/care-withdrawal.js';
 import {expressiveTransportControl} from '../world/medical-transport.js';
 import {initializeWaterSupply} from '../world/water-supply.js';
+import {waterRecoveryOnly} from '../world/water-support.js';
 import {regionalDecisionWait} from '../shared/outside-aid.js';
 import {initializeFamilyRelocation} from '../world/family-relocation.js';
 import {initializeCommons} from '../world/commons.js';
@@ -32,11 +34,14 @@ import type {World,Snapshot,Plan,Resident,ModelAdmissionCancellation,ModelMetric
 import {stepWorld,stepWorldWithFoodEvidence,submitPlan,planStartError} from '../world/engine.js';
 import type {DirectEatingObservation} from '../world/food-consumption-evidence.js';
 import {createWorld} from '../world/seed.js';
+import {isFrontierModelWorld} from '../shared/frontier-spirit.js';
+import {advanceFrontierSpirit,validateFrontierSpirit,FRONTIER_SPIRIT_PAUSE} from '../world/frontier-spirit.js';
+import {frontierSpiritCommands} from './frontier-spirit-commands.js';
 import {terrainRevision} from './landscape.js';
 import {ensureCensus} from '../shared/demography.js';
 import {advancePublicDuties} from '../world/public-duties.js';
 import {initializeMigration,outsideCandidate,outsideDecisionContext,applyOutsideDecision} from '../world/migration.js';
-import {createFrontierWorld} from '../world/formal-seed.js';
+import {createPlayableFrontierWorld} from '../world/formal-seed.js';
 import {initializeFrontierHazards} from '../world/frontier-hazards.js';
 import {initializeEconomy} from '../world/economy.js';
 import {initializeCivic} from '../world/civic.js';
@@ -54,8 +59,10 @@ import type {AcceptanceEvidenceWriter} from './acceptance-evidence-writer.js';
 import {AcceptanceStopControl,type AcceptanceStopOptions,type AcceptanceStopReason,type AcceptanceStopStatus} from './acceptance-stop-control.js';
 import {inheritReceiptHistory} from '../world/receipts.js';
 import {FAST_DAY_MINUTES,knownAgeYears,gameMinutesFromWall} from '../world/time.js';
-import {applyValleySpiritEffect as applySpiritEffect,type ValleySpiritEffect,type ValleySpiritEffectResult} from '../world/valley-spirit-intervention.js';
+import {applyValleySpiritEffect as applySpiritEffect,supportsValleySpiritEffects,type ValleySpiritEffect,type ValleySpiritEffectResult} from '../world/valley-spirit-intervention.js';
 import {capValleySpiritAdvance,finishValleySpiritAdvance,runValleySpiritGuardian,SPIRIT_MANUAL_PAUSE_REASON} from '../world/valley-spirit-guardian.js';
+import {projectValleySpiritBody,stepValleySpiritBody} from '../world/valley-spirit-body.js';
+import {projectValleySpiritCounsel} from '../world/valley-spirit-counsel.js';
 
 type Model = (key:string,context:ReturnType<typeof decisionContext>,feedback?:string,model?:ModelName,prepared?:ReturnType<typeof prepareModelDecision>,execution?:{signal:AbortSignal})=>Promise<ModelResult & {acceptanceCostUsd?:number}>;
 export type ValleySpiritCompletion=(key:string,model:ModelName,messages:ModelMessage[],temperature:number,signal:AbortSignal)=>Promise<ModelReply>;
@@ -122,6 +129,7 @@ export class ValleyRuntime {
  private readonly providers:Provider[];
  private fallbackPending=new Set<string>();
  private readonly selfHostedSafety:boolean;
+ private readonly frontierCommands?:ReturnType<typeof frontierSpiritCommands>;
  private selfHostedInterrupted=false;
  private selfHostedLastWall=Date.now();
  selfHostedUnresolved(){return this.selfHostedInterrupted;}
@@ -149,12 +157,12 @@ export class ValleyRuntime {
  private readonly observeResidentQuotaWaiting?:(waiting:boolean)=>boolean;
  private acceptanceDraining=false;
  private tickTimer?:ReturnType<typeof setInterval>;
- constructor(private store:WorldStore,credentials:string|null|readonly ModelConnection[],private model:Model=callModel,options:{selfHostedSafety?:boolean;dailySnapshots?:DailySnapshotConfig;dayMinutes?:number;mode?:World['mode'];modelSlots?:number;decisionWaitEvidence?:DecisionWaitEvidenceOptions;directEatingEvidence?:RuntimeFoodEvidenceOptions;acceptanceStop?:AcceptanceStopOptions;acceptanceEvidence?:{writer:AcceptanceEvidenceWriter;sourceFingerprintAfter:()=>string};decisionCommitted?:(event:DecisionCommittedEvent)=>unknown;decisionAdmissionCancelled?:(event:DecisionAdmissionCancelledEvent)=>unknown;acceptanceLifecycle?:AcceptanceLifecycleObserver;acceptanceAdmission?:()=>unknown;observeResidentQuotaWaiting?:(waiting:boolean)=>boolean;valleySpiritModel?:true;valleySpiritCompletion?:ValleySpiritCompletion}={}){
+ constructor(private store:WorldStore,credentials:string|null|readonly ModelConnection[],private model:Model=callModel,options:{selfHostedSafety?:boolean;frontierPlayer?:true;dailySnapshots?:DailySnapshotConfig;dayMinutes?:number;mode?:World['mode'];modelSlots?:number;decisionWaitEvidence?:DecisionWaitEvidenceOptions;directEatingEvidence?:RuntimeFoodEvidenceOptions;acceptanceStop?:AcceptanceStopOptions;acceptanceEvidence?:{writer:AcceptanceEvidenceWriter;sourceFingerprintAfter:()=>string};decisionCommitted?:(event:DecisionCommittedEvent)=>unknown;decisionAdmissionCancelled?:(event:DecisionAdmissionCancelledEvent)=>unknown;acceptanceLifecycle?:AcceptanceLifecycleObserver;acceptanceAdmission?:()=>unknown;observeResidentQuotaWaiting?:(waiting:boolean)=>boolean;valleySpiritModel?:true;valleySpiritCompletion?:ValleySpiritCompletion}={}){
   if(options.dailySnapshots&&!options.acceptanceStop)throw new Error('daily_snapshots_require_acceptance_control');
   this.dailySnapshots=options.dailySnapshots?checkedDailySnapshotConfig(options.dailySnapshots):undefined;
   this.selfHostedSafety=options.selfHostedSafety===true;
   if(options.valleySpiritModel===true){
-   if(!this.selfHostedSafety||options.mode!=='validation'||options.acceptanceStop)throw Error('valley_spirit_model_requires_ordinary_persistent_mvp');
+   if(!this.selfHostedSafety||options.mode!=='validation'&&!options.frontierPlayer||options.acceptanceStop)throw Error('valley_spirit_model_requires_ordinary_persistent_world');
    this.spiritCompletion=options.valleySpiritCompletion??completeModel;
   }else if(options.valleySpiritCompletion!==undefined)throw Error('valley_spirit_model_not_enabled');
   if(options.decisionCommitted&&!options.acceptanceStop)throw new Error('decision_commit_observer_requires_control');
@@ -188,8 +196,13 @@ export class ValleyRuntime {
   if(options.decisionWaitEvidence)this.decisionEvidence=new DecisionWaitEvidence(options.decisionWaitEvidence);
   if(options.directEatingEvidence)this.foodEvidence=new RuntimeFoodEvidence(options.directEatingEvidence);
   try{
-  const saved=store.loadForRuntime();rejectMvpClimateForModels(saved);const previousRevision=saved?.revision??null;if(saved && options.mode && saved.mode!==options.mode)throw new Error('world_mode_mismatch');
-  this.world=saved??(options.mode==='formal'?createFrontierWorld():createWorld());
+  const saved=store.loadForRuntime();if(saved?.pregnancyPreparation?.experiment)throw Error('此孕产实验档只在本机九人实验入口续读');rejectMvpClimateForModels(saved);const previousRevision=saved?.revision??null;if(saved && options.mode && saved.mode!==options.mode)throw new Error('world_mode_mismatch');
+  this.world=saved??(options.mode==='formal'?createPlayableFrontierWorld():createWorld());
+  if(options.frontierPlayer){
+   if(!this.selfHostedSafety||options.acceptanceStop||options.mode!=='formal'||!isFrontierModelWorld(this.world)||!Array.isArray(credentials)||!credentials.length)throw Error('frontier_player_requires_self_hosted_world');
+   validateFrontierSpirit(this.world);
+   this.frontierCommands=frontierSpiritCommands(store,()=>this.world,mutate=>this.commit(mutate));
+  }
   this.admissionBaseline={requests:this.world.metrics.requests,cancellations:this.world.metrics.admissionCancellation?.count??0};
   if(this.acceptanceEvidence){const identity=this.acceptanceEvidence.writer.identity();
    if(identity.worldId!==this.world.id||identity.fromMinute!==this.world.minute)throw new Error('acceptance_evidence_world_mismatch');}
@@ -198,7 +211,7 @@ export class ValleyRuntime {
   const configured=connections.filter(c=>c.key);
   // Keep an explicit player's persisted speed over the ordinary boot default.
   // Faster-than-supported model clocks must not increase provider pressure.
-  let playerDayMinutes:number|undefined;
+  let playerDayMinutes:number|undefined=this.frontierCommands&&this.world.frontierSpirit?.speedId?this.world.clock.realMinutesPerDay:undefined;
   if(this.persistentMvp)for(let i=this.world.events.length-1;i>=0;i--){
    const effect=this.world.events[i].valleySpiritEffect?.effect;
    if(effect?.type==='clock.speed'){if(effect.realMinutesPerDay>=20)playerDayMinutes=effect.realMinutesPerDay;break;}
@@ -237,17 +250,19 @@ export class ValleyRuntime {
   if(interrupted){this.world.metrics.failures+=interrupted;this.world.metrics.unmeteredFailures=(this.world.metrics.unmeteredFailures??0)+interrupted;this.world.metrics.lastError='服务重启前的未完成请求，用量未知';}
   const spiritIntent=this.world.metrics.valleySpiritInFlight;
   if(spiritIntent!==undefined){
-   if(!this.persistentMvp||!spiritIntent||Object.keys(spiritIntent).sort().join(',')!=='model,requestNumber'||!Number.isSafeInteger(spiritIntent.requestNumber)||spiritIntent.requestNumber<1||spiritIntent.requestNumber>this.world.metrics.requests||
+   if(!this.persistentMvp&&!this.frontierCommands||!spiritIntent||Object.keys(spiritIntent).sort().join(',')!=='model,requestNumber'||!Number.isSafeInteger(spiritIntent.requestNumber)||spiritIntent.requestNumber<1||spiritIntent.requestNumber>this.world.metrics.requests||
     typeof spiritIntent.model!=='string'||!isModelName(spiritIntent.model))throw Error('valley_spirit_model_intent_invalid');
    failInterruptedSpirit(this.world.metrics);
   }
+  if(this.logResidentDecisions)interruptDecisions(this.world);
   this.world.metrics.inFlight=[];
   for(const provider of this.providers)this.saveUsage(this.world,provider);
   // Historical account-level errors do not identify which resident is currently waiting for a retry.
   this.world.lastWallAt=Date.now();
+  const frontierPause=this.frontierPaused;
   const manualPause=this.persistentMvp&&this.world.valleySpiritClockPaused===true;
   this.world.clock.paused=!this.world.metrics.configured||!this.persistentMvp||manualPause;
-  this.world.clock.reason=!this.world.metrics.configured?'尚未连接居民模型，世界时间已停表':!this.persistentMvp?'正在等待居民获得自主决策机会':manualPause?SPIRIT_MANUAL_PAUSE_REASON:null;
+  this.world.clock.reason=!this.world.metrics.configured?'尚未连接居民模型，世界时间已停表':frontierPause?FRONTIER_SPIRIT_PAUSE:!this.persistentMvp?'正在等待居民获得自主决策机会':manualPause?SPIRIT_MANUAL_PAUSE_REASON:null;
   this.world.revision++;
   this.store.commit(this.world,previousRevision,{events:this.world.events.slice(originalEvents),processed:this.world.processed.slice(originalReceipts)});
   if(this.world.mode==='formal'){
@@ -261,12 +276,13 @@ export class ValleyRuntime {
  mvpObservation(){return mvpObservation(this.world,this.unresolvedRequestIds(),this.providers.map(p=>p.blockedUntil),this.selfHostedUnresolved());}
  snapshot():Snapshot{
   const {usageWindow:_usageWindow,...metrics}=this.world.metrics;
-  const publicWorld={...this.world,metrics,events:this.world.events.slice(-180).map(observerSocialAppointmentEvent),processed:[]};
+  const publicWorld:World={...this.world,...(this.persistentMvp&&!this.world.valleySpiritBody&&supportsValleySpiritEffects(this.world)?{valleySpiritBody:projectValleySpiritBody(this.world)}:{}),metrics,events:this.world.events.slice(-180).map(observerSocialAppointmentEvent),processed:[]};
+  const valleySpiritCounsel=this.persistentMvp?projectValleySpiritCounsel(this.world):undefined;
   const active=this.world.mode==='formal'
    ? [this.world.scenario==='frontier'?'9 位开拓居民、四季与代际生活；来访、迁居和成家各由本人决定':'创始居民、四季与代际生活；真实迁入、成家、离开与死亡',...(this.world.frontierHazards?[this.world.frontierHazards.weather?.enabled?'野兽与天气灾害可造成实际险情，居民自行退避、入屋或修护':'野兽可造成实际险情；新天气预警未启用，既有险情与修护继续保留']:[]),'实际到场的课堂、工作、诊疗、托育、养老与公共服务','农田、牧场、有限鱼群、沿岸休息、温室与原料加工','独立议价、私营雇佣、公共财政、外贸、陆运与船程','分阶段建造、兼容改版、道路桥梁、码头与墓园','共同生活财产、借贷、遗产原址保全与纪念','按会话阅读对话，查阅完整年表、人物生平和关系图','只读观察，无观众时仍处理居民的模型决定'] : capabilities.active;
   const pending=this.world.mode==='formal'
    ? ['真实居民的长期人口、资源与经济平衡会随实际选择持续观察'] : capabilities.pending;
-  return {world:publicWorld,...(this.world.mode==='formal'?{foodCoverage:settlementFoodCoverage(this.world)}:{}),serverTime:new Date().toISOString(),version:VALLEY_VERSION,
+  return {world:publicWorld,...(valleySpiritCounsel?{valleySpiritCounsel}:{}),...(this.world.mode==='formal'?{foodCoverage:settlementFoodCoverage(this.world)}:{}),serverTime:new Date().toISOString(),version:VALLEY_VERSION,
     mapRevision:terrainRevision(this.world.map),capabilities:{active,pending}};
 
  }
@@ -336,10 +352,11 @@ export class ValleyRuntime {
   // Revocation and cancellation precede any fallible storage/observer callback.
   // A quiet stop must also persist the stopped clock for snapshots and restart.
   // Already-paused ordinary worlds retain their existing diagnostic reason.
-  if(interrupted||interruptedSpirit||this.acceptance||!this.world.clock.paused)this.commit(w=>{w.clock.paused=true;w.clock.reason=this.acceptance?'隔离验收已停止，世界时间已停表':interrupted?'服务正在重新连接，世界时间已停表':'服务已停止，世界时间已停表';
+  if(interrupted||interruptedSpirit||this.acceptance||!this.world.clock.paused||this.world.metrics.residentDecisions?.some(r=>!r.closed))this.commit(w=>{w.clock.paused=true;w.clock.reason=this.acceptance?'隔离验收已停止，世界时间已停表':interrupted?'服务正在重新连接，世界时间已停表':'服务已停止，世界时间已停表';
    if(interrupted){w.metrics.failures+=interrupted;w.metrics.unmeteredFailures=(w.metrics.unmeteredFailures??0)+interrupted;
     w.metrics.lastError='服务重启前的未完成请求，用量未知';}
    if(interruptedSpirit)failInterruptedSpirit(w.metrics);
+   if(this.logResidentDecisions)interruptDecisions(w);
    w.metrics.inFlight=[];});
   // Failed persistence must leave evidence open/unknown, never synthesize a clean close.
   this.decisionEvidence?.stop(this.world.minute);this.foodEvidence?.stop(this.world.id,this.world.minute);
@@ -401,8 +418,20 @@ export class ValleyRuntime {
   }
   return !this.stopped&&this.acceptance.check(this.world.minute);
  }
- private ready(actor:Resident){return actor.status==='alive'&&(actor.canDecide||hasCareWithdrawal(this.world,actor)||expressiveTransportControl(this.world,actor))&&actor.canExpress&&actor.residency!=='outside'&&(!actor.plan&&!actor.activity||careWithdrawalOnly(this.world,actor)||expressiveTransportControl(this.world,actor))&&actor.decisionDue<=this.world.minute;}
+ private ready(actor:Resident){return actor.status==='alive'&&actor.residency!=='outside'&&actor.decisionDue<=this.world.minute&&(waterRecoveryOnly(this.world,actor)||actor.canExpress&&(actor.canDecide||hasCareWithdrawal(this.world,actor)||expressiveTransportControl(this.world,actor))&&(!actor.plan&&!actor.activity||careWithdrawalOnly(this.world,actor)||expressiveTransportControl(this.world,actor)));}
  private get persistentMvp(){return this.selfHostedSafety&&this.world.mode==='validation';}
+ private get logResidentDecisions(){return !this.acceptance&&(this.persistentMvp||!!this.frontierCommands);}
+ private get frontierPaused(){return !!this.frontierCommands&&this.world.clock.paused&&this.world.clock.reason===FRONTIER_SPIRIT_PAUSE;}
+ readFrontierEffect(id:string,digest:string){return this.frontierCommands?.readEffect(id,digest);}
+ applyFrontierEffect(id:string,effect:ValleySpiritEffect,digest:string):ValleySpiritEffectResult{
+  const deny=(message:string):ValleySpiritEffectResult=>({status:'rejected',commandId:id,message});
+  if(!this.frontierCommands||!this.started||this.stopped||this.selfHostedInterrupted)return deny('自托管九人模型世界当前不可执行谷灵操作。');
+  const receipt=this.frontierCommands.readEffect(id,digest);if(receipt)return receipt;
+  if(effect.type==='clock.speed'&&effect.realMinutesPerDay<20)return deny('居民模型每游戏日至少需要20现实分钟。');
+  const result=this.frontierCommands.applyEffect(id,effect,digest);
+  if((result.status==='applied'||result.status==='scheduled')&&effect.type.startsWith('clock.'))this.lastTick=Date.now();
+  return result;
+ }
  private get manuallyPaused(){return this.persistentMvp&&this.world.valleySpiritClockPaused===true&&this.world.clock.paused&&this.world.clock.reason===SPIRIT_MANUAL_PAUSE_REASON;}
  private get fastClock(){return this.world.mode==='formal'&&this.world.clock.realMinutesPerDay<=FAST_DAY_MINUTES;}
  /** A terminal world transaction can notify subscribers before its async slot
@@ -433,10 +462,11 @@ export class ValleyRuntime {
  /** Optional low-priority completion using the SAME provider, request slots,
   * estimates, cooldown, and durable aggregate meters as resident decisions.
   * It never creates a resident identifier, a plan, or a retry queue. */
+ get spiritModelConfigured(){return this.spiritCompletion!==undefined;}
  async completeValleySpirit(messages:ModelMessage[]):Promise<ModelReply|null>{
   const completion=this.spiritCompletion;
-  const manualPause=this.manuallyPaused;
-  if(!completion||!this.persistentMvp||!this.started||this.stopped||this.acceptance||this.selfHostedInterrupted||this.world.clock.paused&&!manualPause||
+  const manualPause=this.manuallyPaused||this.frontierPaused;
+  if(!completion||(!this.persistentMvp&&!this.frontierCommands)||!this.started||this.stopped||this.acceptance||this.selfHostedInterrupted||this.world.clock.paused&&!manualPause||
    this.spiritFlight||this.world.metrics.valleySpiritInFlight!==undefined||
    (manualPause?this.inFlight.size>0||this.world.metrics.inFlight.length>0:
     this.world.residents.some(p=>this.ready(p))||outsideCandidate(this.world).length>0||foreignCandidates(this.world).length>0))return null;
@@ -517,14 +547,16 @@ export class ValleyRuntime {
  }
  private tickOnce(now:number){
   if(this.selfHostedSafety){const wall=Date.now();if(!Number.isSafeInteger(wall)||wall<this.selfHostedLastWall){this.selfHostedInterrupted=true;this.stop();return;}this.selfHostedLastWall=wall;}
+  if(this.frontierPaused){this.lastTick=now;return;}
   if(!this.world.valleySpiritClockPaused&&agencyReady(this.world))this.commit(w=>{for(const plan of advanceAgency(w))submitPlan(w,plan);});
   this.observeDecisionWaiters();
   const elapsed=Math.max(0,Math.min(2000,now-this.lastTick));this.lastTick=now;
   const requested=gameMinutesFromWall(elapsed,this.world.clock.realMinutesPerDay);
   const controlled=this.acceptance?this.acceptance.clampAdvance(this.world.minute,requested):requested;
   const boundary=this.dailySnapshots?nextDailyBoundary(this.world.minute,this.dailySnapshots):Infinity;
-  const advance=capValleySpiritAdvance(this.world,Math.min(controlled,boundary-this.world.minute));
-  const spiritTarget=this.world.valleySpiritAdvance?.until;
+  const frontierTarget=this.frontierCommands?this.world.frontierSpiritAdvance?.until:undefined;
+  const advance=capValleySpiritAdvance(this.world,Math.min(controlled,boundary-this.world.minute,frontierTarget===undefined?Infinity:Math.max(0,frontierTarget-this.world.minute)));
+  const spiritTarget=frontierTarget??this.world.valleySpiritAdvance?.until;
   const exactEndMinute=spiritTarget!==undefined&&advance===spiritTarget-this.world.minute?spiritTarget:
    Number.isFinite(boundary)&&advance===boundary-this.world.minute?boundary:undefined;
   if(this.stopped)return;
@@ -576,7 +608,14 @@ export class ValleyRuntime {
     if(this.persistentMvp&&advance>0)runValleySpiritGuardian(w);
     if(this.foodEvidence?.observing)eating=stepWorldWithFoodEvidence(w,advance,options);
     else stepWorld(w,advance,options);
-    if(this.persistentMvp)finishValleySpiritAdvance(w);
+    if(this.frontierCommands&&advance>0){
+     advanceFrontierSpirit(w,w.minute-this.world.minute);
+     if(w.frontierSpiritAdvance&&w.minute>=w.frontierSpiritAdvance.until){
+      const pause=w.frontierSpiritAdvance.pauseAtEnd;delete w.frontierSpiritAdvance;
+      if(pause){w.clock.paused=true;w.clock.reason=FRONTIER_SPIRIT_PAUSE;}
+     }
+    }
+    if(this.persistentMvp){finishValleySpiritAdvance(w);if(advance>0)stepValleySpiritBody(w,advance);}
    }
    w.metrics.inFlight=this.unresolvedRequestIds();
   },()=>{if(eating)this.foodEvidence?.committed(eating,this.world.revision);});
@@ -592,14 +631,23 @@ export class ValleyRuntime {
   if(!this.acceptanceReady())return;
   if(!this.acceptanceAdmissionReady())return;
   if(!this.stopped)this.observeDecisionWaiters();
-  if(!this.providers.length||this.stopped||this.world.valleySpiritClockPaused)return;
+  if(!this.providers.length||this.stopped)return;
+  if(this.frontierPaused||this.world.valleySpiritClockPaused){
+   const queued=this.logResidentDecisions?this.world.metrics.residentDecisions?.filter(r=>!r.closed&&r.requestNumber===undefined):undefined;
+   if(queued?.length)this.commit(w=>{for(const row of queued)finishDecision(w,row.actorId,undefined,'withdrawn','paused');});
+   return;
+  }
   const now=Date.now();
   const cooling=this.providers.every(provider=>now<Math.max(provider.blockedUntil,provider.admitAfter));
-  if(cooling&&!this.observeResidentQuotaWaiting)return;
+  if(cooling&&!this.observeResidentQuotaWaiting&&!this.logResidentDecisions)return;
   const residents=this.world.residents.filter(p=>this.ready(p));
   const travellers=[...outsideCandidate(this.world),...foreignCandidates(this.world)];
   for(const visitor of travellers)if(!this.waitingSince.has(visitor.id))this.waitingSince.set(visitor.id,now);
   const candidates=[...residents,...travellers].filter(p=>!this.inFlight.has(p.id)&&(this.retryAt.get(p.id)??0)<=now);
+  if(this.logResidentDecisions){
+   const changes=queueChanges(this.world,residents.filter(p=>!this.inFlight.has(p.id)&&(this.retryAt.get(p.id)??0)<=now));
+   if(changes)this.commit(w=>updateQueue(w,changes,now));
+  }
   // If new resident demand would be held by a spirit slot, ask that optional
   // request to abort. Its unknown cost is settled conservatively; no resend.
   if(this.spiritFlight&&candidates.length&&(this.occupiedSlots()+candidates.length>this.modelSlots||
@@ -669,7 +717,7 @@ export class ValleyRuntime {
   }catch(error){
    const reason=error instanceof Error&&error.message==='model_context_limit'?'model_context_limit':'model_request_invalid';
    this.fallbackPending.delete(actorId);this.retryAt.set(actorId,Date.now()+retryDelayMs);this.failures.set(actorId,reason);
-   this.commit(w=>{w.metrics.lastError=reason;});
+   this.commit(w=>{w.metrics.lastError=reason;if(this.logResidentDecisions)finishDecision(w,actorId,undefined,'failed','preparation');});
    this.decisionEvidence?.preparationFailed(actorId,provider.model,reason,this.world.minute);
    this.decisionEvidence?.retry(actorId,retryDelayMs,null,this.world.minute);this.acceptanceReady();return;
   }
@@ -721,7 +769,7 @@ export class ValleyRuntime {
   this.inFlight.set(actorId,provider);
   if(!foreign&&!traveller)this.pendingChoices.set(actorId,prepared.choices.map(choice=>choice.action));
   try{
-  this.commit(w=>{requestNumber=++w.metrics.requests;w.metrics.lastAttemptModel=provider.model;w.metrics.inFlight=this.unresolvedRequestIds();this.saveUsage(w,provider);});
+  this.commit(w=>{requestNumber=++w.metrics.requests;w.metrics.lastAttemptModel=provider.model;w.metrics.inFlight=this.unresolvedRequestIds();this.saveUsage(w,provider);if(this.logResidentDecisions)reserveDecision(w,actorId,revision,requestNumber,started);});
   evidenceRequest=this.decisionEvidence?.requestStarted(actorId,provider.model,provider===this.providers[0]?'primary':'backup',evidenceTrigger,this.world.minute)??null;
    if(!live()||!this.acceptanceReady()||!admissionReady()||this.acceptance&&!this.acceptance.dispatch(acceptanceRequest!,this.world.minute))return;
    // dispatch() assesses price through trusted synchronous user code. It can
@@ -730,7 +778,14 @@ export class ValleyRuntime {
    if(!live()||!admissionReady())return;
    const signal=acceptanceRequest?AbortSignal.any([requestToken.controller.signal,acceptanceRequest.signal]):requestToken.controller.signal;
    modelInvoked=true;
-   const result=await this.model(provider.key,context,feedback,provider.model,prepared,{signal});
+   const sentAt=Date.now();
+   const pending=this.model(provider.key,context,feedback,provider.model,prepared,{signal});
+   if(this.logResidentDecisions&&!foreign&&!traveller&&live()){
+    void pending.catch(()=>{});
+    this.commit(w=>sendDecision(w,actorId,requestNumber!,sentAt));
+   }
+   const result=await pending;
+   const replyAt={minute:this.world.minute,wallMs:Date.now()};
    modelReplied=true;
    if(!live())return;
    if(this.acceptance&&!this.acceptance.settle(acceptanceRequest!,this.world.minute,result.acceptanceCostUsd))return;
@@ -768,11 +823,12 @@ export class ValleyRuntime {
      w.metrics.successes++;this.failures.delete(actorId);this.retryAt.delete(actorId);w.metrics.lastError=this.failures.values().next().value??null;
      return;
     }
-    if(!current||current.status!=='alive'||current.revision!==revision){rejection='actor_changed';w.metrics.failures++;w.metrics.lastError='过期的居民计划已丢弃';return;}
+    if(!current||current.status!=='alive'||current.revision!==revision){rejection='actor_changed';if(this.logResidentDecisions)finishDecision(w,actorId,requestNumber!,'rejected',rejection,replyAt);w.metrics.failures++;w.metrics.lastError='过期的居民计划已丢弃';return;}
     const plan:Plan={id:`${w.id}:plan:${actorId}:${revision}:${started}`,actorId,actorRevision:revision,createdAt:w.minute,definition:w.activeDefinitions['action/routine']??'action/routine@1',intention:result.decision.intention,actions:result.decision.actions};
     const startError=planStartError(w,plan);
-    const accepted=startError?{ok:false,error:startError}:submitPlan(w,plan);
-    if(!accepted.ok){rejection='plan_invalid';w.metrics.failures++;current.lastFailure=accepted.error??'计划不再适用';w.metrics.lastError='居民计划需要重新安排';this.failures.set(actorId,w.metrics.lastError);this.retryAt.set(actorId,Date.now()+replanDelayMs);return;}
+    const accepted=startError?{ok:false,error:startError}:submitPlan(w,plan,this.logResidentDecisions);
+    if(!accepted.ok){rejection='plan_invalid';if(this.logResidentDecisions)finishDecision(w,actorId,requestNumber!,'rejected',rejection,replyAt);w.metrics.failures++;current.lastFailure=accepted.error??'计划不再适用';w.metrics.lastError='居民计划需要重新安排';this.failures.set(actorId,w.metrics.lastError);this.retryAt.set(actorId,Date.now()+replanDelayMs);return;}
+    if(this.logResidentDecisions)finishDecision(w,actorId,requestNumber!,'accepted',undefined,replyAt,plan.id);
     current.lastDecisionAt=w.minute;this.lastResidentDecision=Date.now();w.metrics.successes++;w.metrics.localDecisions=(w.metrics.localDecisions??0)+1;this.failures.delete(actorId);w.metrics.lastError=this.failures.values().next().value??null;this.retryAt.delete(actorId);
    },()=>{
     requestToken.terminalCommitted=true;
@@ -792,6 +848,7 @@ export class ValleyRuntime {
    // original error visible without finishing/recounting the response again.
    if(requestToken.terminalCommitted)throw error;
    const stats=error instanceof DecisionError?error.stats:undefined;
+   const received=error instanceof DecisionError?{minute:this.world.minute,wallMs:Date.now()}:undefined;
    const reported=stats?measuredUsage(this.world.metrics,stats.inputTokens,stats.outputTokens):undefined;
    if(charge)provider.budget!.finish(charge,Date.now(),reported);
    const code=error instanceof Error?error.message:'model_failed';
@@ -800,7 +857,7 @@ export class ValleyRuntime {
    // A model attempt can be retried after its local outcome is saved. Keep
    // failures before dispatch or during result persistence on the stop path.
    const retryInPlace=this.persistentMvp&&modelInvoked&&!modelReplied&&safe!=='model_http_429';
-   if(this.selfHostedSafety&&safe!=='model_http_429'&&!retryInPlace){this.stop();this.commit(w=>{w.metrics.lastError=safe;w.clock.reason='模型请求未核实，世界已停表';});return;}
+   if(this.selfHostedSafety&&safe!=='model_http_429'&&!retryInPlace){if(this.logResidentDecisions&&requestNumber!==null)this.commit(w=>finishDecision(w,actorId,requestNumber!,'failed',failureReason(safe),received));this.stop();this.commit(w=>{w.metrics.lastError=safe;w.clock.reason='模型请求未核实，世界已停表';});return;}
    const backup=provider===this.providers[0]&&!retryInPlace?this.providers[1]:undefined;
    let retryDelay=retryDelayMs;
    if(!foreign&&!traveller&&error instanceof DecisionError&&error.feedback){
@@ -823,6 +880,7 @@ export class ValleyRuntime {
    this.retryAt.set(actorId,Date.now()+retryDelay);this.failures.set(actorId,safe);
    this.commit(w=>{
     this.saveUsage(w,provider);w.metrics.failures++;w.metrics.lastError=safe;
+    if(this.logResidentDecisions&&requestNumber!==null)finishDecision(w,actorId,requestNumber!,'failed',failureReason(safe),received);
     if(reported){w.metrics.inputTokens+=reported.inputTokens;w.metrics.outputTokens+=reported.outputTokens;}
     if(stats&&Number.isFinite(stats.latencyMs)&&stats.latencyMs>=0)w.metrics.lastLatencyMs=stats.latencyMs;
     if(!reported||!reported.complete||retryInPlace&&!reported.inputTokens&&!reported.outputTokens)w.metrics.unmeteredFailures=(w.metrics.unmeteredFailures??0)+1;

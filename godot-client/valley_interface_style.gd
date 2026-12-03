@@ -14,6 +14,10 @@ const FADED := Color("595644")
 const CLAY := Color("8e4634")
 const CREAM := Color("f8e8c8")
 const MOSS := Color("3e5143")
+const JADE := Color("3d645b")
+const JADE_WASH := Color("7fa69b")
+const GOLD_INK := Color("835d22")
+const GOLD_WASH := Color("e8c57f")
 const VEIL := Color(.13, .16, .12, .52)
 const WOOD_REGION := Rect2(.004, .201, .992, .597)
 const PAGE_REGION := Rect2(.034, .030, .952, .943)
@@ -134,9 +138,9 @@ static func theme() -> Theme:
 	field.set_constant("line_spacing", "Label", 5)
 	field.set_constant("separation", "HBoxContainer", 9)
 	field.set_constant("separation", "VBoxContainer", 8)
-	for kind in ["Button", "WoodButton", "PaperButton", "QuietButton", "LightButton", "DirectoryEntry", "JournalRow"]:
+	for kind in ["Button", "WoodButton", "PaperButton", "QuietButton", "LightButton", "DirectoryEntry", "JournalRow", "ChipButton", "JadeButton"]:
 		if kind != "Button": field.set_type_variation(kind, "Button")
-		field.set_font("font", kind, hand())
+		field.set_font("font", kind, prose() if kind == "ChipButton" else hand())
 		_button_style(field, kind)
 	for state in ["scroll", "scroll_focus"]:
 		var track := StyleBoxFlat.new()
@@ -150,11 +154,34 @@ static func theme() -> Theme:
 		handle.content_margin_right = 3
 		field.set_stylebox(state, "VScrollBar", handle)
 	field.set_stylebox("normal", "LineEdit", leaf(Vector4(8, 4, 8, 4)))
+	field.set_stylebox("read_only", "LineEdit", leaf(Vector4(8, 4, 8, 4), Color(.95, .92, .86)))
 	field.set_stylebox("focus", "LineEdit", brush(CLAY, Vector2.ZERO, true))
 	field.set_color("font_color", "LineEdit", INK)
+	field.set_color("font_uneditable_color", "LineEdit", Color(INK, .64))
+	field.set_color("font_placeholder_color", "LineEdit", Color(INK, .54))
+	field.set_color("selection_color", "LineEdit", Color(JADE_WASH, .38))
+	field.set_color("font_selected_color", "LineEdit", INK)
 	field.set_color("caret_color", "LineEdit", INK)
 	field.set_stylebox("panel", "TooltipPanel", leaf(Vector4(8, 5, 9, 5)))
 	field.set_color("font_color", "TooltipLabel", INK)
+	var slider_track := StyleBoxFlat.new()
+	slider_track.bg_color = Color(INK, .16)
+	slider_track.set_corner_radius_all(3)
+	slider_track.content_margin_top = 3
+	slider_track.content_margin_bottom = 3
+	field.set_stylebox("slider", "HSlider", slider_track)
+	var slider_fill := StyleBoxFlat.new()
+	slider_fill.bg_color = Color(JADE, .78)
+	slider_fill.set_corner_radius_all(3)
+	slider_fill.content_margin_top = 3
+	slider_fill.content_margin_bottom = 3
+	field.set_stylebox("grabber_area", "HSlider", slider_fill)
+	var slider_fill_hi := StyleBoxFlat.new()
+	slider_fill_hi.bg_color = Color(CLAY, .82)
+	slider_fill_hi.set_corner_radius_all(3)
+	slider_fill_hi.content_margin_top = 3
+	slider_fill_hi.content_margin_bottom = 3
+	field.set_stylebox("grabber_area_highlight", "HSlider", slider_fill_hi)
 	return field
 
 static func _button_style(field: Theme, kind: String) -> void:
@@ -185,12 +212,28 @@ static func _button_style(field: Theme, kind: String) -> void:
 		hover = leaf(edges, Color("fff5dc"))
 		pressed = leaf(edges, Color("ebc8a9"))
 		disabled = leaf(edges, Color(.94, .88, .81, .70))
+	elif kind == "ChipButton":
+		normal = brush(Color(JADE_WASH, .20), Vector2(9, 4))
+		hover = brush(Color(JADE_WASH, .34), Vector2(9, 4))
+		pressed = brush(Color(JADE, .84), Vector2(9, 4))
+		disabled = brush(Color(FADED, .10), Vector2(9, 4))
+		ink_color = INK
+		selected = CREAM
+		muted = Color("8c8270")
+	elif kind == "JadeButton":
+		normal = brush(Color(JADE, .90), Vector2(12, 5))
+		hover = brush(Color("4c796e"), Vector2(12, 5))
+		pressed = brush(Color("31524a"), Vector2(12, 5))
+		disabled = brush(Color(JADE, .45), Vector2(12, 5))
+		ink_color = CREAM
+		selected = Color("fff3d4")
+		muted = Color("dfd6c3")
 	field.set_stylebox("normal", kind, normal)
 	field.set_stylebox("hover", kind, hover)
 	field.set_stylebox("pressed", kind, pressed)
 	field.set_stylebox("hover_pressed", kind, pressed)
 	field.set_stylebox("disabled", kind, disabled)
-	field.set_stylebox("focus", kind, brush(Color(CREAM if kind in ["WoodButton", "LightButton"] else CLAY, .85), Vector2.ZERO, true))
+	field.set_stylebox("focus", kind, brush(Color(CREAM if kind in ["WoodButton", "LightButton", "JadeButton"] else CLAY, .85), Vector2.ZERO, true))
 	field.set_color("font_color", kind, ink_color)
 	field.set_color("font_hover_color", kind, ink_color)
 	field.set_color("font_focus_color", kind, ink_color)

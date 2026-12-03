@@ -2,6 +2,9 @@ import type {FormalOpportunity,Inventory,Resident,Vec,World} from '../shared/typ
 import type {IndustryAction,Pasture,PastureProject} from '../shared/industry.js';
 import {pastureFenceCondition,pastureFenceRules as fenceRules} from '../shared/pasture-fence.js';
 import {landSiteError} from './land-rights.js';
+import {activePastureLease,pastureLeaseRight,pastureLeaseSiteError} from './pasture-lease-right.js';
+import {parcelLeases} from '../shared/parcel-leases.js';
+import type {LandApplication} from '../shared/land-rights.js';
 import {distance,findPath,same} from './navigation.js';
 import {ageYears,DAY} from './time.js';
 import {emitEvent} from './events.js';
@@ -13,18 +16,28 @@ const fact=(w:World,r:Resident,text:string)=>emitEvent(w,{kind:'production',acto
 const gate=(p:Pasture)=>p.gate?.outside??p.tiles[0];
 const occupied=(w:World,p:Pasture)=>!!w.industry?.animals.some(n=>n.status==='alive'&&(n.pastureId===p.id||!n.inside&&n.at&&p.tiles.some(t=>same(t,n.at!))));
 const owned=(w:World,r:Resident,p:Pasture)=>p.ownerId===r.id||!p.ownerId&&w.buildings.some(b=>b.id===p.barnId&&(b.ownerId===r.id||b.ownerId==='commons'&&b.residents.includes(r.id)));
+function pastureRight(w:World,id?:string){
+ const lease=activePastureLease(w,id);
+ return lease?pastureLeaseRight(lease):w.landRights?.applications.find(a=>a.id===id&&a.status==='registered'&&(a.expiresAt??0)>w.minute);
+}
+function siteError(w:World,right:LandApplication,access:boolean){
+ const lease=activePastureLease(w,right.id);
+ if(!lease)return landSiteError(w,right,access);
+ const tenant=w.residents.find(r=>r.id===lease.tenantId)!;
+ return pastureLeaseSiteError(w,lease,tenant,access);
+}
 export function pastureAdmissionError(w:World,p:Pasture):string|null {
  if(p.status&&p.status!=='open')return '牧场正在休牧、已到期或已撤销，不能新放入牲畜';
  if(p.fenced&&pastureFenceCondition(p)<=0)return '牧场围栏已损坏，须本人实际修护后才能新放入牲畜';
- if(p.landRightId&&!w.landRights?.applications.some(a=>a.id===p.landRightId&&a.status==='registered'&&(a.expiresAt??0)>w.minute))return '牧场的有限用地已失效，只保留照料与迁出';
+ if(p.landRightId&&!pastureRight(w,p.landRightId))return '牧场的有限用地已失效，只保留照料与迁出';
  return null;
 }
 function workSiteError(w:World,p:PastureProject,access=false){
- const right=w.landRights?.applications.find(a=>a.id===p.landRightId);
+ const right=pastureRight(w,p.landRightId);
  if(!right||right.applicantId!==p.ownerId||right.purpose!=='pasture'||right.status!=='registered'||(right.expiresAt??0)<=w.minute||p.expiresAt<=w.minute)return '施工期限或原牧场用地已失效，保留投入，不能继续施工';
  // The project's own physical fence must not invalidate its original survey.
  const check={...w,industry:{...w.industry!,pastureProjects:w.industry!.pastureProjects?.filter(q=>q.id!==p.id)}};
- return landSiteError(check,right,access);
+ return siteError(check,right,access);
 }
 export function pastureTarget(w:World,r:Resident,a:IndustryAction):{target:Vec;duration:number;error?:string}{
  const fail=(error:string)=>({target:r.at,duration:0,error});
@@ -33,10 +46,10 @@ export function pastureTarget(w:World,r:Resident,a:IndustryAction):{target:Vec;d
  const project=w.industry.pastureProjects?.find(p=>p.id===a.projectId),yard=w.industry.pastures?.find(p=>p.id===a.pastureId);
  let target:Vec,duration=10;
  if(a.operation==='planPasture'){
-  const right=w.landRights?.applications.find(p=>p.id===a.landRightId);
+  const right=pastureRight(w,a.landRightId);
   if(!right||right.purpose!=='pasture'||right.applicantId!==r.id||right.status!=='registered'||(right.expiresAt??0)<=w.minute)return fail('需要本人已登记且有效的具体牧场用地');
   if(w.industry.pastures?.some(p=>p.landRightId===right.id&&p.status!=='retired')||w.industry.pastureProjects?.some(p=>p.landRightId===right.id&&p.status!=='removed'))return fail('原地已有牧场或未清理的工程，不能重复占用或重复施工');
-  const error=landSiteError(w,right,true);if(error)return fail(error);target=right.door;
+  const error=siteError(w,right,true);if(error)return fail(error);target=right.door;
  }else if(['workPasture','cancelPasture','clearPasture'].includes(a.operation)){
   if(!project||project.ownerId!==r.id||['completed','removed'].includes(project.status))return fail('没有本人待处理的真实牧场工程');target=project.door;
   if(a.operation==='workPasture'){
@@ -101,7 +114,7 @@ export function completePasture(w:World,r:Resident,a:IndustryAction):string|null
  const target=pastureTarget(w,r,a);if(target.error)return target.error;
  if(r.inside||!same(r.at,target.target))return '须本人实际到达牧场入口或水槽';
  if(a.operation==='planPasture'){
-  const right=w.landRights!.applications.find(p=>p.id===a.landRightId)!;
+  const right=pastureRight(w,a.landRightId)!;
   const p:PastureProject={id:'pasture-project:'+w.industry!.nextSerial++,ownerId:r.id,landRightId:right.id,barnId:right.barnId!,parentId:right.pastureId,springId:right.springId!,at:{...right.at},width:right.width,height:right.height,door:{...right.door},createdAt:w.minute,expiresAt:Math.min(right.expiresAt!,w.minute+7*DAY),status:'building',stage:0,stages:[{name:'现场整理',minutes:30,worked:0,cost:{},paid:false},{name:'围栏与可通行门',minutes:60,worked:0,cost:{wood:14},paid:false},{name:'实际水槽',minutes:45,worked:0,cost:{wood:2,stone:4},paid:false}],incorporated:{},lastAt:-1,fenceBuilt:false};
   (w.industry!.pastureProjects??=[]).push(p);fact(w,r,`${r.name}安排本人牧场施工，7日内分阶段亲自做135分钟、投入16木4石；不自动供料、雇人或生出草水。`);
  }else if(['workPasture','cancelPasture','clearPasture'].includes(a.operation)){
@@ -116,7 +129,7 @@ export function completePasture(w:World,r:Resident,a:IndustryAction):string|null
    if(p.stage===p.stages.length){
     const tiles=Array.from({length:p.width*p.height},(_,i)=>({x:p.at.x+i%p.width,y:p.at.y+Math.floor(i/p.width)}));
     const inside={x:p.door.x,y:p.door.y-1};
-    (w.industry!.pastures??=[]).push({id:'pasture:'+w.industry!.nextSerial++,barnId:p.barnId,ownerId:p.ownerId,parentId:p.parentId,landRightId:p.landRightId,springId:p.springId,tiles,capacity:tiles.length*4,forage:0,lastMinute:w.minute,expiresAt:w.landRights!.applications.find(a=>a.id===p.landRightId)!.expiresAt!,gate:{inside,outside:{...p.door}},fenced:true,fence:{condition:100,lastMinute:w.minute,woodUsed:0,repairs:0},status:'open',trough:{at:{...inside},capacity:8,water:0,delivered:0,consumed:0}});
+    (w.industry!.pastures??=[]).push({id:'pasture:'+w.industry!.nextSerial++,barnId:p.barnId,ownerId:p.ownerId,parentId:p.parentId,landRightId:p.landRightId,springId:p.springId,tiles,capacity:tiles.length*4,forage:0,lastMinute:w.minute,expiresAt:pastureRight(w,p.landRightId)!.expiresAt!,gate:{inside,outside:{...p.door}},fenced:true,fence:{condition:100,lastMinute:w.minute,woodUsed:0,repairs:0},status:'open',trough:{at:{...inside},capacity:8,water:0,delivered:0,consumed:0}});
     p.status='completed';fact(w,r,`${r.name}完成牧场，实际围栏留一入口，8份容量的水槽仍为空；草地从零逐渐恢复，畜舍栏位没有增加。`);
    }else fact(w,r,`${r.name}完成牧场${stage.name}，下一阶段须重新决定。`);
   }
@@ -139,17 +152,24 @@ export function completePasture(w:World,r:Resident,a:IndustryAction):string|null
  r.revision++;w.revision++;return null;
 }
 export function advancePastureProjects(w:World){
- for(const p of w.industry?.pastureProjects??[])if(p.status==='building'&&(p.expiresAt<=w.minute||!w.residents.some(r=>r.id===p.ownerId&&r.status==='alive'&&r.residency==='resident')||!w.landRights?.applications.some(a=>a.id===p.landRightId&&a.status==='registered'&&(a.expiresAt??0)>w.minute)))p.status='expired';
- for(const p of w.industry?.pastures??[])if(p.landRightId&&!['expired','retired'].includes(p.status??'open')&&(!w.landRights?.applications.some(a=>a.id===p.landRightId&&a.status==='registered'&&(a.expiresAt??0)>w.minute)))p.status='expired';
+ for(const p of w.industry?.pastureProjects??[])if(p.status==='building'&&(p.expiresAt<=w.minute||!w.residents.some(r=>r.id===p.ownerId&&r.status==='alive'&&r.residency==='resident')||!pastureRight(w,p.landRightId)))p.status='expired';
+ for(const p of w.industry?.pastures??[])if(p.landRightId&&!['expired','retired'].includes(p.status??'open')&&!pastureRight(w,p.landRightId))p.status='expired';
 }
 export function pastureOpportunities(w:World,r:Resident):FormalOpportunity[]{
- const out:FormalOpportunity[]=[],add=(id:string,label:string,a:IndustryAction)=>{if(!pastureTarget(w,r,a).error)out.push({id:'industry.pasture.'+id,label,action:a});};
- for(const right of w.landRights?.applications??[])if(right.purpose==='pasture'&&right.applicantId===r.id&&(right.knownStatus?.[r.id]??right.status)==='registered'){
-  if(distance(r.at,right.door)>16||r.inside){out.push({id:'industry.pasture.visit.'+right.id,label:'到本人已登记的牧场用地查看入口、供水路线和施工条件',action:{type:'move',to:{...right.door}}});continue;}
+ const out:FormalOpportunity[]=[];
+ const leasePrefix=(id?:string)=>id?.startsWith('pasture-lease:')?'industry.pasture.lease.':'industry.pasture.';
+ const add=(id:string,label:string,a:IndustryAction)=>{
+  if(pastureTarget(w,r,a).error)return;
+  const rightId=a.landRightId??w.industry?.pastureProjects?.find(p=>p.id===a.projectId)?.landRightId??w.industry?.pastures?.find(p=>p.id===a.pastureId)?.landRightId;
+  out.push({id:leasePrefix(rightId)+id,label,action:a});
+ };
+ const leases=parcelLeases(w).filter(l=>l.tenantId===r.id&&activePastureLease(w,l.id)).map(pastureLeaseRight);
+ for(const right of [...(w.landRights?.applications??[]),...leases])if(right.purpose==='pasture'&&right.applicantId===r.id&&(right.knownStatus?.[r.id]??right.status)==='registered'){
+  if(distance(r.at,right.door)>16||r.inside){out.push({id:leasePrefix(right.id)+'visit.'+right.id,label:'到本人已登记的牧场用地查看入口、供水路线和施工条件',action:{type:'move',to:{...right.door}}});continue;}
   add('plan.'+right.id,'在本人有效牧场用地安排实际施工：7日内亲自分阶段135分钟、16木4石，围栏、水槽和草量分别计量',{type:'industry',operation:'planPasture',landRightId:right.id});
  }
  for(const p of w.industry?.pastureProjects??[])if(p.ownerId===r.id&&!['completed','removed'].includes(p.status)){
-  if(distance(r.at,p.door)>16||r.inside){out.push({id:'industry.pasture.project.'+p.id,label:'亲自到本人的牧场工程查看进度或清理遗留物',action:{type:'move',to:{...p.door}}});continue;}
+  if(distance(r.at,p.door)>16||r.inside){out.push({id:leasePrefix(p.landRightId)+'project.'+p.id,label:'亲自到本人的牧场工程查看进度或清理遗留物',action:{type:'move',to:{...p.door}}});continue;}
   add('work.'+p.id,`本人施工30分钟：${p.stages[p.stage]?.name??'已完工'}，不自动跨阶段或召集别人`,{type:'industry',operation:'workPasture',projectId:p.id,stage:p.stage,minutes:30});
   add('cancel.'+p.id,'停止本人牧场工程，保留已投入材料与实际围栏',{type:'industry',operation:'cancelPasture',projectId:p.id});
   add('clear.'+p.id,'本人花60分钟清理已停止的牧场工程，回收实际投入木石的一半',{type:'industry',operation:'clearPasture',projectId:p.id});

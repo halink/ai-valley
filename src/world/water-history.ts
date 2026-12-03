@@ -7,9 +7,9 @@ export function captureWaterSupplyFact(w:World,r:Resident,a:WaterSupplyAction){
  const state=w.waterSupply!;
  const gift='giftId'in a?state.gifts?.find(g=>g.id===a.giftId):undefined;
  const ids=[...new Set([...(a.operation==='craft'?[a.receiptId]:[]),...('vesselId'in a?[a.vesselId]:[]),...('publicVesselId'in a?[a.publicVesselId]:[]),...(gift?[gift.vesselId]:[])])];
- const snapshot=(id:string):WaterVesselSnapshot|null=>{const v=state.vessels.find(v=>v.id===id);return v?{ownerId:v.ownerId,buildingId:v.buildingId,capacity:v.capacity,amount:v.amount,quality:v.quality}:null;};
+ const snapshot=(id:string):WaterVesselSnapshot|null=>{const v=state.vessels.find(v=>v.id===id);return v?{ownerId:v.ownerId,buildingId:v.buildingId,capacity:v.capacity,amount:v.amount,quality:v.quality,...(v.rainCollector?{rainCollector:structuredClone(v.rainCollector)}:{})}:null;};
  const before=ids.map(id=>({id,before:snapshot(id)}));
- const item=a.operation==='craft'||a.operation==='boil'?'wood':a.operation==='load'||a.operation==='decant'?'water':undefined;
+ const item=a.operation==='craft'||a.operation==='boil'?'wood':a.operation==='load'||a.operation==='decant'||a.operation==='drinkCarried'||a.operation==='serveCarriedChild'?'water':undefined;
  const inventoryBefore=item?r.inventory[item]??0:0;
  const sourceId='sourceId'in a?a.sourceId:a.operation==='survey'?`surface:${a.at.x},${a.at.y}`:undefined;
  const sourceKind=a.operation==='fillSpring'?'spring' as const:'surface' as const;

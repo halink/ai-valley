@@ -14,7 +14,7 @@ const {SiliconFlowLive}=await import('../src/server/acceptance-siliconflow-live.
 const {WorldStore}=await import('../src/server/store.ts');
 const {ValleyRuntime}=await import('../src/server/runtime.ts');
 const {AcceptanceEvidenceWriter}=await import('../src/server/acceptance-evidence-writer.ts');
-const {createFrontierWorld}=await import('../src/world/formal-seed.ts');
+const {createLegacyFrontierWorld}=await import('../src/world/formal-seed.ts');
 const {prepareModelDecision,parseModelCompletion}=await import('../src/server/decisions.ts');
 const {bindAcceptanceTermination}=await import('../src/server/acceptance-stop-control.ts');
 const root=fileURLToPath(new URL('..',import.meta.url)).replace(/\/$/,''),directory=AcceptanceRunDirectory.inherit(4);
@@ -56,7 +56,7 @@ try{
   onStop:reason=>{if(!['manual_stop','signal','request_limit','wall_limit'].includes(reason))failure=reason;
    runtime?.stopAcceptance(reason==='signal'?'signal':'manual_stop');queueMicrotask(finish);}});
  key='';if(!transport.start())throw new Error('transport_gate_failed');
- const world=createFrontierWorld(P.seed),founders=new Set(world.residents.map(r=>r.id));if(founders.size!==9||world.minute!==480)throw new Error('seed_changed');
+ const world=createLegacyFrontierWorld(P.seed),founders=new Set(world.residents.map(r=>r.id));if(founders.size!==9||world.minute!==480)throw new Error('seed_changed');
  store=new WorldStore(directory.reserveDatabase());store.commit(world,null);
  writer=new AcceptanceEvidenceWriter({directory:directory.child('evidence'),sourceFingerprint:fingerprint,worldId:world.id,fromMinute:world.minute});
  runtime=new ValleyRuntime(store,[{model:P.model,key:'LIVE-TRANSPORT-HOLDS-KEY'}],async(_key,context,feedback,model,prepared,execution)=>{

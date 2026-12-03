@@ -7,10 +7,11 @@ import {itemKeys,itemLabels,goods} from '../shared/items.js';
 export function commonsOpportunities(w:World,r:Resident):FormalOpportunity[]{
  if(!canUseCommons(w,r))return [];
  const result:FormalOpportunity[]=[],receiptId=commonsReceiptId(w,r);
- const add=(a:CommonsAction,label:string)=>{if(!commonsReason(w,r,a))result.push({id:`commons.${a.operation}.${a.buildingId}.${'item'in a?a.item:''}${a.operation==='takeFood'&&a.reserveId?'.'+a.reserveId:''}`,label,action:a});};
+ const add=(a:CommonsAction,label:string)=>{if(!commonsReason(w,r,a))result.push({id:`commons.${a.operation}.${a.buildingId}.${'item'in a?a.item:'childId'in a?a.childId:''}${a.operation==='takeFood'&&a.reserveId?'.'+a.reserveId:''}`,label,action:a});};
  for(const a of commonsFoodOptions(w,r))if(a.operation==='takeFood')add(a,`按${a.reserveId?'已通过的储备议案':'开拓公约'}到${w.buildings.find(b=>b.id===a.buildingId)!.name}桌台自助领取1份现有${itemLabels[a.item]}，过去24小时剩余约${Math.floor(commonsFoodRemaining(w,r,commonsWithdrawalLimit(w,r,a)))}营养额度，路程另计，领后另选进食`);
  for(const b of w.buildings.filter(b=>b.kind==='lodge'&&b.ownerId==='commons'&&r.knownBuildings.includes(b.id))){
   if(!canReachCommonsTable(w,r,b))continue;
+  for(const p of w.residents.filter(p=>p.guardianIds.includes(r.id)))if(w.frontierSeasons)add({type:'commons',operation:'borrowFamilyBeds',buildingId:b.id,childId:p.id,receiptId},`亲自带${p.name}到${b.name}桌台核实两张床，一起临时借住最多一日，两人各需一张可用床。监护人继续亲自照料。`);
   if(!canInspectCommonsFood(w,r,b)){
    result.push({id:`commons.inspectFood.${b.id}`,label:`按自己记得的地址去${b.name}（${b.door.x},${b.door.y}）室内桌台核实口粮；当前库存、保质期和领取条件未知，告示不是现物，查看不领取，到场后另行决定，路况会变化`,action:{type:'commons',operation:'inspectFood',buildingId:b.id,receiptId}});continue;
   }

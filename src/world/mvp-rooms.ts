@@ -1,8 +1,10 @@
 import type {Resident,World} from '../shared/types.js';
 import {residentBed,roomLayout,roomPath,sleepBuilding,mvpDiningSeat} from '../shared/rooms.js';
-import {hasMvpHamlet} from '../shared/mvp-hamlet.js';
+import {hasMvpHamlet,MVP_HALL} from '../shared/mvp-hamlet.js';
 import {roomExitReason} from './rooms.js';
 import {isDrinkingMvp} from './mvp-drinking.js';
+import {hasMvpKitchen} from './mvp-pantry.js';
+import {same} from './navigation.js';
 /** Explicit small-world opt-in; formal worlds retain their existing semantics. */
 export function hasMvpRooms(w:World){return isDrinkingMvp(w)&&w.mvpRooms?.version===1;}
 export function validateMvpRooms(w:World){
@@ -62,4 +64,23 @@ export function mvpDiningPlace(w:World,r:Resident){
  const layout=roomLayout(w,seat.building);
  const from=r.inside===seat.building.id?r.roomAt:layout.entry;
  return from&&roomPath(layout,from,seat.at)!==null?seat:null;
+}
+
+/** The ordinary shared room can be visited for its own sake. No food,
+ * company or reservation is implied, even when a place is reachable. */
+export function mvpHallDiningPlace(w:World,r:Resident){
+ if(!hasMvpKitchen(w)||r.status!=='alive'||r.residency==='outside'||!r.knownBuildings.includes(MVP_HALL))return null;
+ const seat=mvpDiningPlace(w,r);
+ if(!seat||seat.building.id!==MVP_HALL||seat.building.kind!=='lodge'||seat.building.ownerId!=='commons')return null;
+ if(r.inside===MVP_HALL&&(!same(r.at,seat.building.door)||w.residents.some(p=>{
+  const a=p.activity;
+  return p.id!==r.id&&p.status==='alive'&&p.inside===MVP_HALL&&p.roomAt&&same(p.roomAt,seat.at)&&a&&a.remaining>0&&
+   (a.action.type==='eat'||a.action.type==='wait')&&a.action.mvpAtTable===true&&!a.path.length&&
+   (!a.room||a.room.mode==='work'&&!a.room.path.length&&same(a.room.target,seat.at));
+ })))return null;
+ return seat;
+}
+
+export function atMvpDiningPlace(r:Resident,seat:ReturnType<typeof mvpDiningPlace>):boolean{
+ return !!seat&&r.inside===seat.building.id&&same(r.at,seat.building.door)&&!!r.roomAt&&same(r.roomAt,seat.at);
 }

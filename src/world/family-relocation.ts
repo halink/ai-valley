@@ -1,6 +1,12 @@
 import type {Building,FormalOpportunity,Resident,World} from '../shared/types.js';
 import type {FamilyRelocation,FamilyRelocationAction,RelocationMember} from '../shared/family-relocation.js';
 import {activeRelocation,travellingFamily} from '../shared/family-relocation.js';
+import {newbornInArms} from '../shared/pregnancy-preparation.js';
+import {stationCarrying} from '../shared/station-house.js';
+import {syncStationChild} from './station-dependent.js';
+import {syncChildStay} from './temporary-child-stay.js';
+import {syncNewbornReturns} from './newborn-return.js';
+import {relieveFrontierThirst} from './frontier-seasons.js';
 import {leasedBed} from '../shared/commons.js';
 import {roomLayout,roomPath,residentBed} from '../shared/rooms.js';
 import {knownAgeYears,DAY} from './time.js';
@@ -71,11 +77,11 @@ function unattended(w:World,ids:string[],destination:string){
 function authorityError(w:World,c:FamilyRelocation,requireSignatures=true,inspectDestination=true){
  if(inspectDestination&&c.revocations?.length)return '原约定的入住或照护同意已被当事人撤回，须重新商量';
  const b=w.buildings.find(b=>b.id===c.buildingId),proposer=person(w,c.proposerId);
- if(!adult(w,proposer)||inspectDestination&&(!b||!['home','lodge'].includes(b.kind)||b.condition<=0||b.ownerId!==c.ownerId||!same(b.door,c.destination)||!adult(w,person(w,c.ownerId))))return '房主、目的地或负责照护的成年人已经变化';
+ if(!adult(w,proposer)||inspectDestination&&(!b||!['home','lodge'].includes(b.kind)||b.condition<=0||b.ownerId!==c.ownerId||!same(b.door,c.destination)||(c.visitHall?b.kind!=='lodge'||b.ownerId!=='commons':!adult(w,person(w,c.ownerId)))))return '房主、目的地或负责照护的成年人已经变化';
  for(const m of c.members){const p=person(w,m.personId);if(!alive(p))return '同行者已不在本地存活';
   if(knownAgeYears(p.bornAt,w.minute)===null)return '同行者年龄无法核实，不能推定幼儿豁免、成年身份或监护代理';
   if(m.arrivedAt===null&&(p.homeId!==m.previousHomeId||p.residency!==m.previousResidency))return '原住宿或居留登记已经改变，须重新商量';
-  if(inspectDestination&&!bedAvailable(w,b!,m.bed,p.id))return '原定实际床位已被占用、损坏或不能到达';
+  if(inspectDestination&&!c.visitHall&&!bedAvailable(w,b!,m.bed,p.id))return '原定实际床位已被占用、损坏或不能到达';
   if(m.caregiverId){const g=person(w,m.caregiverId);
    if(!minor(w,p)||!adult(w,g)||!p.guardianIds.includes(g.id)||p.refusesCare||guardians(w,proposer,p).some(id=>!m.guardianIds.includes(id))||m.guardianIds.some(id=>!p.guardianIds.includes(id)))return '孩子的监护、年龄或当前照护意愿已经变化';
    if(personalMember(w,c,m,p)&&!capable(p))return '需要本人独立接受的同行者当前不能决定或表达，不能改由监护人代理';
@@ -108,7 +114,7 @@ function consumeRation(w:World,c:FamilyRelocation,trigger:FamilyJourneyMealRecei
  });
  foodTransaction(w,()=>{const used=new Map<string,number>();for(const [index,m] of c.members.entries()){const provider=person(w,m.providerId)!,p=person(w,m.personId)!;
   const receipt=observed[index];if(receipt)receipt.hungerBefore=p.hunger;
-  const before=used.get(provider.id)??0,nutrition=foodValue(w,'person:'+provider.id,'meal',before+1)-foodValue(w,'person:'+provider.id,'meal',before);used.set(provider.id,before+1);provider.inventory.meal!--;provider.inventory.water!--;p.hunger=Math.max(0,p.hunger-nutrition);provider.revision++;p.revision++;
+  const before=used.get(provider.id)??0,nutrition=foodValue(w,'person:'+provider.id,'meal',before+1)-foodValue(w,'person:'+provider.id,'meal',before);used.set(provider.id,before+1);provider.inventory.meal!--;provider.inventory.water!--;relieveFrontierThirst(w,p.id,1);p.hunger=Math.max(0,p.hunger-nutrition);provider.revision++;p.revision++;
   if(receipt){receipt.hungerAfter=p.hunger;receipt.hungerRelief=receipt.hungerBefore-p.hunger;}
  }});
  for(const receipt of observed)if(receipt)recordFamilyJourneyMeal(w,receipt);
@@ -130,18 +136,19 @@ function proposal(w:World,r:Resident,a:Extract<FamilyRelocationAction,{operation
  if(!adult(w,r)||!Array.isArray(a.memberIds)||a.memberIds.length<2||a.memberIds.length>8||new Set(a.memberIds).size!==a.memberIds.length||!a.memberIds.includes(r.id))return {error:'须由实际在场成年监护人为2至8位明确家庭成员提议'};
  // Absolute world timestamps may be fractional; keep the chosen window unchanged across delayed replies.
  if(!Number.isFinite(a.departAfter)||!Number.isFinite(a.departBefore)||a.departAfter<0||a.departBefore<=w.minute||a.departBefore<=a.departAfter||a.departBefore-a.departAfter>DAY||a.departBefore>w.minute+DAY)return {error:'须指定未来一天内的实际出发时段'};
- const b=w.buildings.find(b=>b.id===a.buildingId),owner=b&&person(w,b.ownerId);
- if(!b||!['home','lodge'].includes(b.kind)||b.condition<=0||!r.knownBuildings.includes(b.id)||!adult(w,owner)||!socialSpace(w,r,owner))return {error:'须有已知住宅、实际在场的产权人及其独立入住确认；公共接待另行处理'};
+ const b=w.buildings.find(b=>b.id===a.buildingId),owner=b&&person(w,b.ownerId),visitHall=!!w.frontierSeasons&&b?.kind==='lodge'&&b.ownerId==='commons'&&r.residency==='visitor';
+ if(!b||!['home','lodge'].includes(b.kind)||b.condition<=0||!r.knownBuildings.includes(b.id)||!visitHall&&(!adult(w,owner)||!socialSpace(w,r,owner)))return {error:'须有已知住宅、实际在场的产权人及其独立入住确认；公共接待另行处理'};
  const people=a.memberIds.map(id=>person(w,id));
  if(people.some(p=>!alive(p)||!socialSpace(w,r,p)||p.id!==r.id&&!r.knownPeople.includes(p.id)))return {error:'所有拟同行者须实际在场且已经相识'};
  const members=people as Resident[];
+ if(visitHall&&(members.length!==2||members.some(p=>p.residency!=='visitor'||p.homeId!==null)||same(r.at,b.door)))return {error:'访客监护人可从当前地点带一位同行未成年家人到已知共屋门口询问接待'};
  if(members.some(p=>knownAgeYears(p.bornAt,w.minute)===null))return {error:'同行者年龄无法核实，不能推定幼儿豁免、成年身份或监护代理'};
  if(members.some(p=>needsAssent(w,p)&&!capable(p)))return {error:'已到独立答复年龄的同行者须能够本人决定并表达'};
  if(!members.some(p=>minor(w,p))||members.every(p=>p.homeId===b.id&&p.residency==='resident'))return {error:'须确有未成年家庭成员及需要变更的住所或访客定居'};
  if(members.some(p=>minor(w,p)?!p.guardianIds.includes(r.id)||p.refusesCare:!adult(w,p)||p.id!==r.id&&!r.relations.some(t=>t.targetId===p.id&&(t.kin||t.adoptive||t.partner))&&!members.some(child=>child.guardianIds.includes(r.id)&&child.guardianIds.includes(p.id))))return {error:'成年监护人须负责所有同行孩子；其他同行成年人须为已知家人且自行决定'};
  if(members.some(p=>w.familyRelocation?.agreements.some(c=>open(c,w)&&c.members.some(m=>m.personId===p.id))))return {error:'家庭成员已有未完成的迁居提议，请先处理原安排'};
  if(unattended(w,a.memberIds,b.id))return {error:'未同行孩子仍需要留在原处的合格监护人'};
- const path=findPath(w,r.at,b.door),beds=bedsFor(w,b,members);if(path===null||!beds)return {error:'没有实际可达路线或每人可分别使用的床位'};
+ const path=findPath(w,r.at,b.door),beds=visitHall?members.map(()=>-1):bedsFor(w,b,members);if(path===null||!beds)return {error:'没有实际可达路线或每人可分别使用的床位'};
  const rate=Math.min(...members.filter(p=>!minor(w,p)||assents(w,p)).map(p=>movementRate(w,p)));if(rate<=0)return {error:'同行者目前无法行路'};
  const carriers=new Set<string>(),rows:RelocationMember[]=[];
  for(const [i,p]of members.entries()){
@@ -151,9 +158,10 @@ function proposal(w:World,r:Resident,a:Extract<FamilyRelocationAction,{operation
   rows.push({personId:p.id,previousHomeId:p.homeId,previousResidency:p.residency as 'resident'|'visitor',guardianIds:minor(w,p)?guardians(w,r,p):[],caregiverId:g?.id??null,requiresAssent:needsAssent(w,p),providerId:g?.id??p.id,bed:beds[i],arrivedAt:null,arrivalEventId:null});
  }
  if(rows.some(m=>m.guardianIds.some(id=>!adult(w,person(w,id)))))return {error:'现有监护意见尚未协调，不能用未知的死亡、离镇或失能代替签署'};
- return {members:rows,signers:[...new Set([r.id,owner.id,...rows.filter(m=>m.requiresAssent).map(m=>m.personId),...rows.flatMap(m=>m.guardianIds)])],rations:Math.floor(path.length/rate/120)+2};
+ return {members:rows,signers:[...new Set([r.id,...(visitHall?[]:[owner!.id]),...rows.filter(m=>m.requiresAssent).map(m=>m.personId),...rows.flatMap(m=>m.guardianIds)])],rations:Math.floor(path.length/rate/120)+2};
 }
 export function familyRelocationReason(w:World,r:Resident,a:FamilyRelocationAction):string|null{
+ if((a.operation==='escort'||a.operation==='returnChild')&&(newbornInArms(w,a.personId)||stationCarrying(w,a.personId)||stationCarrying(w,r.id)))return '孩子已在原监护人的抱送途中';
  if(w.mode!=='formal'||!w.familyRelocation||!capable(r))return '本人当前不能决定家庭迁居';
  if(a.operation==='propose')return proposal(w,r,a).error??null;
  const c=agreement(w,a.relocationId);
@@ -189,6 +197,7 @@ export function familyRelocationReason(w:World,r:Resident,a:FamilyRelocationActi
   const m=c.members.find(m=>m.personId===a.personId),p=m&&person(w,m.personId);
   if(c.status!=='arrived'||!m||m.arrivedAt!==null||!p||r.id!==p.id&&!(m.caregiverId===r.id&&proxyChild(w,c,m,p)))return '须由实际到达者本人，或年龄已核实且未满六岁的孩子的已签署监护人登记';
   if(r.inside||p.inside||!same(r.at,c.destination)||!same(p.at,c.destination))return '须逐人实际到达已确认住宅门口';
+  if(c.visitHall)return null;
   if(m.caregiverId){const g=person(w,m.caregiverId)!;if(!coLocated(w,p,g,1)||g.homeId!==c.buildingId)return '孩子到达后须有已落实同住床位且实际在场的监护人';}
   return suppliesError(w,c,1,w.minute+15);
  }
@@ -205,8 +214,9 @@ export function completeFamilyRelocation(w:World,r:Resident,a:FamilyRelocationAc
  const error=familyRelocationReason(w,r,a);if(error)return error;
  if(a.operation==='propose'){
   const terms=proposal(w,r,a),b=w.buildings.find(b=>b.id===a.buildingId)!;
-  const c:FamilyRelocation={id:'family-relocation:'+w.familyRelocation!.nextSerial++,definition:'family/relocation@1',proposerId:r.id,buildingId:b.id,ownerId:b.ownerId,assembly:{...r.at},destination:{...b.door},departAfter:a.departAfter,departBefore:a.departBefore,expiresAt:a.departBefore+DAY,members:terms.members!,requiredSignerIds:terms.signers!,signatures:[],rationsPerPerson:terms.rations!,food:'meal',waterPerRation:1,status:'proposed',createdAt:w.minute,startedAt:null,endedAt:null,reason:null,journey:null};
-  const e=fact(w,c,r,`${r.name}提出与${c.members.filter(m=>m.personId!==r.id).map(m=>person(w,m.personId)!.name).join('、')}迁居${b.name}，每人指定一张床。出发时段${c.departAfter}–${c.departBefore}分钟，每人${c.rationsPerPerson}份餐食及清水，成年人各自携带，${c.members.filter(m=>m.caregiverId).map(m=>person(w,m.caregiverId!)!.name+'承担'+person(w,m.personId)!.name+'的供给、护送及到达后同住照护').join('；')}；等待各人分别接受，收养同意不替代入住同意。`);
+  const visitHall=b.ownerId==='commons'&&b.kind==='lodge';
+  const c:FamilyRelocation={...(visitHall?{visitHall:true as const}:{}),id:'family-relocation:'+w.familyRelocation!.nextSerial++,definition:'family/relocation@1',proposerId:r.id,buildingId:b.id,ownerId:b.ownerId,assembly:{...r.at},destination:{...b.door},departAfter:a.departAfter,departBefore:a.departBefore,expiresAt:a.departBefore+DAY,members:terms.members!,requiredSignerIds:terms.signers!,signatures:[],rationsPerPerson:terms.rations!,food:'meal',waterPerRation:1,status:'proposed',createdAt:w.minute,startedAt:null,endedAt:null,reason:null,journey:null};
+  const e=fact(w,c,r,visitHall?`${r.name}提出亲自带家人到已知的${b.name}门口了解接待，集合出发时段${c.departAfter}–${c.departBefore}，每人${c.rationsPerPerson}份餐食与清水由原约定供给人携带，路程不预留床位。`:`${r.name}提出与${c.members.filter(m=>m.personId!==r.id).map(m=>person(w,m.personId)!.name).join('、')}迁居${b.name}，每人指定一张床。出发时段${c.departAfter}–${c.departBefore}分钟，每人${c.rationsPerPerson}份餐食及清水，成年人各自携带，${c.members.filter(m=>m.caregiverId).map(m=>person(w,m.caregiverId!)!.name+'承担'+person(w,m.personId)!.name+'的供给、护送及到达后同住照护').join('；')}；等待各人分别接受，收养同意不替代入住同意。`);
   c.signatures.push({personId:r.id,at:w.minute,eventId:e.id});if(c.requiredSignerIds.length===1)c.status='accepted';w.familyRelocation!.agreements.push(c);return null;
  }
  const c=agreement(w,a.relocationId)!;
@@ -216,8 +226,8 @@ export function completeFamilyRelocation(w:World,r:Resident,a:FamilyRelocationAc
   return null;
  }
  if(a.operation==='accept'){
-  const e=fact(w,c,r,`${r.name}独立接受了${c.id}的明确同行者、床位、出发时段、本人供给责任和同住照护；尚未搬家。`);c.signatures.push({personId:r.id,at:w.minute,eventId:e.id});
-  if(c.status==='proposed'&&signerIds(w,c).every(id=>c.signatures.some(s=>s.personId===id))){c.status='accepted';fact(w,c,r,'家庭迁居的各方已分别确认，目的地实际床位预留；原住处继续保留，等待本人集合启程。');}
+  const e=fact(w,c,r,`${r.name}独立接受了${c.id}的明确同行者、${c.visitHall?'共屋门口的接待问询地址':'床位'}、出发时段、本人供给责任和同住照护；尚未搬家。`);c.signatures.push({personId:r.id,at:w.minute,eventId:e.id});
+  if(c.status==='proposed'&&signerIds(w,c).every(id=>c.signatures.some(s=>s.personId===id))){c.status='accepted';fact(w,c,r,c.visitHall?'接待问询的同行者已各自确认，等待当事人集合启程。':'家庭迁居的各方已分别确认，目的地实际床位预留；原住处继续保留，等待本人集合启程。');}
   r.revision++;return null;
  }
  if(a.operation==='escort'||a.operation==='returnChild'){
@@ -241,6 +251,12 @@ export function completeFamilyRelocation(w:World,r:Resident,a:FamilyRelocationAc
  }
  if(a.operation!=='arrive')return '没有这项家庭迁居行动';
  const m=c.members.find(m=>m.personId===a.personId)!,p=person(w,m.personId)!,b=w.buildings.find(b=>b.id===c.buildingId)!;
+ if(c.visitHall){
+  m.arrivedAt=w.minute;
+  m.arrivalEventId=fact(w,c,r,`${p.name}已实际到达${b.name}门口，仍为访客。住宿、当值与眼前物资须分别核实；监护人可在场照护。`).id;
+  if(c.members.every(member=>member.arrivedAt!==null)){c.status='completed';c.endedAt=w.minute;c.reason='家人同到共屋门口询问接待';}
+  return null;
+ }
  const previous=w.buildings.find(b=>b.id===p.homeId),oldHome=p.homeId,visiting=p.residency==='visitor';
  if(previous&&previous.id!==b.id)previous.residents=previous.residents.filter(id=>id!==p.id);
  if(!b.residents.includes(p.id))b.residents.push(p.id);p.homeId=b.id;p.residency='resident';
@@ -270,7 +286,7 @@ export function advanceFamilyRelocation(w:World,minutes:number){
    if(available+1e-9<needed){j.progress+=available/duration;break;}
    available-=needed;j.progress=0;j.path.shift();for(const m of c.members){const p=person(w,m.personId)!;p.at={...next};p.inside=null;p.roomAt=null;}
   }
-  if(c.status==='travelling'&&!j.path.length){c.status='arrived';fact(w,c,r,'同行家人已沿真实道路到达目的地，尚待各人分别登记，孩子须先落实在场监护人的同住；未登记者仍保有原住宿。');}
+  if(c.status==='travelling'&&!j.path.length){c.status='arrived';fact(w,c,r,c.visitHall?'同行家人已沿真实道路到达共屋门口，仍需分别确认到场与实际接待。':'同行家人已沿真实道路到达目的地，尚待各人分别登记，孩子须先落实在场监护人的同住；未登记者仍保有原住宿。');}
  }
 }
 
@@ -281,6 +297,9 @@ export function familyRelocationOpportunities(w:World,r:Resident):FormalOpportun
   const children=w.residents.filter(p=>alive(p)&&minor(w,p)&&p.guardianIds.includes(r.id)&&coLocated(w,r,p,2));
   const relatives=w.residents.filter(p=>p.id!==r.id&&adult(w,p)&&coLocated(w,r,p,2)&&(r.relations.some(t=>t.targetId===p.id&&(t.kin||t.adoptive||t.partner))||children.some(child=>child.guardianIds.includes(p.id))));
   const households=[...children.map(p=>[r.id,p.id]),...(children.length>1?[[r.id,...children.map(p=>p.id)]]:[]),...(children.length&&relatives.length?[[r.id,...relatives.map(p=>p.id),...children.map(p=>p.id)]]:[])];
+  if(w.frontierSeasons&&r.residency==='visitor')for(const b of w.buildings.filter(b=>b.kind==='lodge'&&b.ownerId==='commons'&&r.knownBuildings.includes(b.id)))for(const p of children){
+   add('visit.'+b.id+'.'+p.id,`我亲自护送${p.name}去已知的${b.name}门前询问住宿与供给，每人需带足来程和到达余量；不预知空床、物资或接待人。`,{type:'familyRelocation',operation:'propose',buildingId:b.id,memberIds:[r.id,p.id],departAfter:w.minute+5,departBefore:w.minute+240});
+  }
   for(const b of w.buildings.filter(b=>r.knownBuildings.includes(b.id)&&adult(w,person(w,b.ownerId))&&coLocated(w,r,person(w,b.ownerId)!,2)))for(const ids of households){
    add('propose.'+b.id+'.'+ids.join('.'),`提出与${ids.slice(1).map(id=>person(w,id)!.name).join('、')}迁居${b.name}：独立同意、逐人床位、自有餐食清水、本人护送及到达后同住照护，收养登记不能代替接受`,{type:'familyRelocation',operation:'propose',buildingId:b.id,memberIds:ids,departAfter:w.minute+5,departBefore:w.minute+240});
   }
@@ -291,17 +310,18 @@ export function familyRelocationOpportunities(w:World,r:Resident):FormalOpportun
   // Unsigned people learn the arrangement only through an actual family meeting.
   if(!c.signatures.some(s=>s.personId===r.id)&&!c.members.every(m=>coLocated(w,r,person(w,m.personId)!,2)))continue;
   add('withdraw.'+c.id,'本人拒绝或撤回具体家庭迁居，停留实际位置并保留尚未释放的原住宿',{type:'familyRelocation',operation:'withdraw',relocationId:c.id});
-  add('accept.'+c.id,`本人分别接受${c.id}：${c.members.map(m=>person(w,m.personId)?.name+'第'+(m.bed+1)+'床').join('、')}同住${w.buildings.find(b=>b.id===c.buildingId)?.name}（${c.destination.x},${c.destination.y}），户外集合点（${c.assembly.x},${c.assembly.y}），每人${c.rationsPerPerson}份自有餐食清水、${c.members.filter(m=>m.caregiverId).map(m=>person(w,m.caregiverId!)?.name+'为'+person(w,m.personId)?.name+'护送供给并同住照护').join('；')}，出发时段${c.departAfter}–${c.departBefore}；不授予财产处分权`,{type:'familyRelocation',operation:'accept',relocationId:c.id});
+  add('accept.'+c.id,c.visitHall?'本人同意同行至约定共屋门口询问实际接待，现无床位承诺。':`本人分别接受${c.id}：${c.members.map(m=>person(w,m.personId)?.name+'第'+(m.bed+1)+'床').join('、')}同住${w.buildings.find(b=>b.id===c.buildingId)?.name}（${c.destination.x},${c.destination.y}），户外集合点（${c.assembly.x},${c.assembly.y}），每人${c.rationsPerPerson}份自有餐食清水、${c.members.filter(m=>m.caregiverId).map(m=>person(w,m.caregiverId!)?.name+'为'+person(w,m.personId)?.name+'护送供给并同住照护').join('；')}，出发时段${c.departAfter}–${c.departBefore}；不授予财产处分权`,{type:'familyRelocation',operation:'accept',relocationId:c.id});
   for(const operation of ['depart','resume'] as const)add(operation+'.'+c.id,`${operation==='depart'?'集合后启程':'本人选择按原约定重新启程'}，实际消耗本人已同意承担的粮水并沿路同行`,{type:'familyRelocation',operation,relocationId:c.id});
   if(c.status==='accepted'&&c.members.some(m=>m.personId===r.id)&&(r.inside||!same(r.at,c.assembly)))out.push({id:'relocation.assemble.'+c.id,label:'按本人接受的原约定步行到户外集合点，是否能出发仍须到场核实',action:{type:'move',to:{...c.assembly}}});
   for(const m of c.members)add('escort.'+c.id+'.'+m.personId,`按已签署安排实际接出${person(w,m.personId)?.name}，沿室内外路线带到户外集合点，原住宿不变`,{type:'familyRelocation',operation:'escort',relocationId:c.id,personId:m.personId});
-  for(const m of c.members)add('arrive.'+c.id+'.'+m.personId,`在实际到达后为${person(w,m.personId)?.name}登记已确认床位，此时才释放其原住宿`,{type:'familyRelocation',operation:'arrive',relocationId:c.id,personId:m.personId});
+  for(const m of c.members)add('arrive.'+c.id+'.'+m.personId,c.visitHall?'确认本人或实际抱送的幼儿已到共屋门口，另行了解接待。':`在实际到达后为${person(w,m.personId)?.name}登记已确认床位，此时才释放其原住宿`,{type:'familyRelocation',operation:'arrive',relocationId:c.id,personId:m.personId});
  }
  return out;
 }
 
 /** The accepted guardian follows the real engine path; the child is never copied to a remote target. */
 export function syncFamilyEscorts(w:World){
+ syncNewbornReturns(w);syncChildStay(w);syncStationChild(w);
  for(const c of w.familyRelocation?.agreements??[])for(const m of c.members){if(!m.escorting)continue;const r=person(w,m.caregiverId!),p=person(w,m.personId),a=r?.activity?.action;
   if(!adult(w,r)||!alive(p)||a?.type!=='familyRelocation'||(a.operation!=='escort'&&a.operation!=='returnChild')||(a.operation==='escort'&&!open(c,w))||a.relocationId!==c.id||a.personId!==p.id||a.phase!=='delivery'||!proxyChild(w,c,m,p)||p.refusesCare||!p.guardianIds.includes(r.id)){m.escorting=false;continue;}
   p.at={...r.at};p.inside=r.inside;p.roomAt=r.roomAt?{...r.roomAt}:null;

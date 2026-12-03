@@ -16,18 +16,29 @@ export const atCargoStation=(w:World,r:Resident,s:Pick<ForeignOffer,'stationAt'>
 function regionalMinutes(w:World,s:Pick<ForeignShipment,'merchantId'>){return w.foreignTrade!.merchants.find(m=>m.id===s.merchantId)!.routeMinutes;}
 function estimateLocal(w:World,at:Vec,to:Vec){const path=findPath(w,at,to);return path?.reduce((sum,p)=>sum+(w.map.tiles[p.y*w.map.width+p.x]==='road'?1.5:2),0)??Infinity;}
 
+/** Old export bookings could already be aboard before their local owner dispatched them. */
+export function freightAwayFromOrigin(w:World,s:ForeignShipment){
+ const held=shipmentFerry(w,s.id)?.cargo.status;
+ return held==='aboard'||held==='unloaded'||s.side==='export'&&!!s.route?.at&&!same(s.route.at,cargoStation(w,s));
+}
+function currentFreightPosition(w:World,s:ForeignShipment){
+ const freight=shipmentFerry(w,s.id);
+ if(freight?.cargo.status==='aboard')return w.ferries?.boats.find(b=>b.id===freight.trip.boatId)?.at??s.route?.at;
+ return s.route?.at;
+}
 export function dispatchCargo(w:World,s:ForeignShipment){
- const at={...cargoStation(w,s)},gate=w.foreignTrade!.station;
+ const at={...(currentFreightPosition(w,s)??cargoStation(w,s))},gate=w.foreignTrade!.station;
+ const held=shipmentFerry(w,s.id)?.cargo.status;
  s.route={at,phase:'localOut',updatedAt:w.minute,dueAt:w.minute,progress:0};
  s.arrivesAt=w.minute+estimateLocal(w,at,gate)+regionalMinutes(w,s);
- if(!Number.isFinite(s.arrivesAt))s.arrivesAt=null;
+ if(held==='aboard'||held==='unloaded'||!Number.isFinite(s.arrivesAt))s.arrivesAt=null;
 }
 export function beginCargoReturn(w:World,s:ForeignShipment){
- cancelUnloadedFreight(w,s,'原买卖进入退运');const old=s.route;s.status='returning';s.returned=true;s.nextCheckAt=w.minute;
- if(old?.at){
-  s.route={at:{...old.at},phase:s.side==='import'?'localOut':'localIn',updatedAt:w.minute,dueAt:w.minute,progress:0};
+ cancelUnloadedFreight(w,s,'原买卖进入退运');const at=currentFreightPosition(w,s);s.status='returning';s.returned=true;s.nextCheckAt=w.minute;
+ if(at){
+  s.route={at:{...at},phase:s.side==='import'?'localOut':'localIn',updatedAt:w.minute,dueAt:w.minute,progress:0};
   const target=s.side==='import'?w.foreignTrade!.station:cargoStation(w,s);
-  const minutes=estimateLocal(w,old.at,target)+(s.side==='import'?regionalMinutes(w,s):0);
+  const minutes=estimateLocal(w,at,target)+(s.side==='import'?regionalMinutes(w,s):0);
   s.arrivesAt=Number.isFinite(minutes)?w.minute+minutes:null;
  }else {
   s.route={at:null,phase:s.side==='import'?'regionalOut':'regionalIn',updatedAt:w.minute,dueAt:w.minute+regionalMinutes(w,s),progress:0};

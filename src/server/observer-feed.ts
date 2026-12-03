@@ -40,7 +40,7 @@ export function observerFrame(current: Snapshot, previous?: Snapshot): ObserverU
       Object.assign(frame.changes, {[field]:{upsert, remove:[...oldItems.keys()], patch}});
     }
   }
-  for (const field of ['socialAppointments','personalFoodGifts','adultPresence','pregnancyPreparation','regionSurveys','waterSupply','events','graves','processed','estates','offers','proposals','clock','population','migration','duties','economy','civic','production','employment','foreignTrade','landRights','construction','education','industry','rooms','food','health','longCare','funerary','infrastructure','adoption','familyRelocation','outsideAid','debt','household','social','culture','regions','buildingMigrations','ferries','frontierHazards','designs'] as const) {
+  for (const field of ['socialAppointments','personalFoodGifts','receptionLetters','infantEstatePetitions','mealMandates','adultPresence','pregnancyPreparation','regionSurveys','waterSupply','events','graves','processed','estates','offers','proposals','clock','population','migration','duties','economy','civic','production','employment','foreignTrade','landRights','construction','education','industry','rooms','food','health','longCare','emergencyCare','funerary','infrastructure','adoption','familyRelocation','outsideAid','debt','household','social','culture','regions','buildingMigrations','ferries','frontierHazards','designs'] as const) {
     if (JSON.stringify(world[field]) === JSON.stringify(previous.world[field])) delete frame.world[field];
   }
   if (JSON.stringify(definitions) !== JSON.stringify(previous.world.definitions)) frame.world.definitions = definitions;

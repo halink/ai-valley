@@ -1,3 +1,4 @@
+import {ordinaryHallKnowledge} from './mvp-hall-knowledge.js';
 import {isDeepStrictEqual} from 'node:util';
 import type {World,Resident} from '../shared/types.js';
 import type {SeasonalInspectAction,SeenSeasonalPlot} from '../shared/mvp-seasonal.js';
@@ -41,11 +42,12 @@ export function captureSeasonalKnowledge(w:World,r:Resident):void {
   s.receipts[id]={id,worldId:w.id,observerId:r.id,observedAt:w.minute,observerAt:{...r.at},plot:structuredClone(plot)};s.latest[plot.target.plotId]=id;
  }
 }
-export function validSeasonalInspect(a:unknown):a is SeasonalInspectAction {return object(a)&&a.type==='mvpInspect'&&(a.station==='seed'||a.station==='kitchen')&&Object.keys(a).every(k=>['type','station','observedTarget'].includes(k));}
+export function validSeasonalInspect(a:unknown):a is SeasonalInspectAction {return object(a)&&a.type==='mvpInspect'&&(a.station==='seed'||a.station==='kitchen'||a.station==='woodcraft')&&Object.keys(a).every(k=>['type','station','observedTarget'].includes(k));}
 export function seasonalInspectPlace(w:World,r:Resident,a:SeasonalInspectAction){
- if(!validSeasonalInspect(a)||w.mode!=='validation'||!w.mvpAgriculture||!hasMvpHamlet(w)||!r.knownBuildings.includes(MVP_HALL)||r.status!=='alive'||r.residency==='outside'||!r.canDecide||!r.canExpress)return null;
+ const available=w.mvpAgriculture?a.station!=='woodcraft':ordinaryHallKnowledge(w)&&(a.station==='seed'&&!!w.mvpSeeds||a.station==='woodcraft'&&!!w.mvpWoodcraft);
+ if(!validSeasonalInspect(a)||w.mode!=='validation'||!available||!hasMvpHamlet(w)||!r.knownBuildings.includes(MVP_HALL)||r.status!=='alive'||r.residency==='outside'||!r.canDecide||!r.canExpress)return null;
  const building=w.buildings.find(b=>b.id===MVP_HALL&&b.ownerId==='commons'&&b.condition>0);if(!building)return null;
- const layout=roomLayout(w,building),slot=layout.slots.find(s=>s.key===(a.station==='seed'?'mvp-seed':'kitchen')),from=r.inside===building.id?r.roomAt:layout.entry;
+ const layout=roomLayout(w,building),slot=layout.slots.find(s=>s.key===(a.station==='seed'?'mvp-seed':a.station==='woodcraft'?'mvp-woodcraft':'kitchen')),from=r.inside===building.id?r.roomAt:layout.entry;
  return slot&&from&&roomPath(layout,from,slot.at)!==null?{building,slot}:null;
 }
 export function seasonalInspectRoute(w:World,r:Resident,a:SeasonalInspectAction){const p=seasonalInspectPlace(w,r,a);return p?{target:{...p.building.door},duration:1}:{target:{...r.at},duration:0,error:'已知公开观察地址当前无法进入'};}

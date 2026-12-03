@@ -1,4 +1,4 @@
-import type {Building,Item,Resource,Vec,World,WorldEvent} from '../shared/types.js';
+import type {Building,Item,Resource,ValleySpiritGuardianScope,Vec,World,WorldEvent} from '../shared/types.js';
 import {itemKeys,itemLabels} from '../shared/items.js';
 import {isDeepStrictEqual} from 'node:util';
 import {DAY} from './time.js';
@@ -11,8 +11,10 @@ import {naturalLegacyWeather,refreshSpiritWeatherWindows,spiritLegacyWeatherBase
 import {canRestoreSolidResource,distance,reachableTiles,walkable} from './navigation.js';
 import {berryApproachPath} from './berry-observation.js';
 import {clearSight} from './outdoor-observation.js';
-import {applyS3Effect,normalizeS3Effect,validateS3Receipt,type SpiritS3Detail,type SpiritOrigin,type ValleySpiritS3Effect} from './valley-spirit-s3.js';
-import {GUARDIAN_COOLDOWN,GUARDIAN_INTERVAL,guardianIncrease,guardianReliefKey,selectGuardianRelief} from './valley-spirit-guardian-policy.js';
+import {applyS3Effect,normalizeGuardianScope,normalizeS3Effect,validateS3Receipt,type SpiritS3Detail,type SpiritOrigin,type ValleySpiritS3Effect} from './valley-spirit-s3.js';
+import {GUARDIAN_COOLDOWN,GUARDIAN_INTERVAL,guardianIncrease,guardianReliefKey,guardianScopeAllows,selectGuardianRelief} from './valley-spirit-guardian-policy.js';
+import {onValleySpiritEffectApplied,resolveShrineAt,validateValleySpiritBody} from './valley-spirit-body.js';
+import {recordMiracleWitnesses} from './valley-spirit-witness.js';
 export type {SpiritOrigin} from './valley-spirit-s3.js';
 
 type WeatherEffect={type:'weather.set';condition:'sun'|'rain';start:'now'|'tomorrow';durationMinutes:number};
@@ -74,12 +76,13 @@ function boundedGuardianReceipt(w:World,f:ValleySpiritEffectFact):boolean {
 /** New facts have one and only one native event identity. The current weather
  * interval is recovered from those facts, not blindly reconstructed on load. */
 export function validateValleySpiritEffects(w:World):void{
+ validateValleySpiritBody(w);
  const entries=Array.isArray(w.events)?w.events.filter(e=>Object.hasOwn(e,'valleySpiritEffect')):[];
  const guard=w.valleySpiritGuard,advance=w.valleySpiritAdvance;
- if(Object.hasOwn(w,'valleySpiritGuard')&&(!guard||!exact(guard,['enabled',...(Object.hasOwn(guard,'lastCheckedAt')?['lastCheckedAt']:[])])||typeof guard.enabled!=='boolean'||Object.hasOwn(guard,'lastCheckedAt')&&(!time(guard.lastCheckedAt)||guard.lastCheckedAt>w.minute)))throw Error('valley_spirit_guard_state');
+ if(Object.hasOwn(w,'valleySpiritGuard')&&(!guard||!exact(guard,['enabled',...(Object.hasOwn(guard,'lastCheckedAt')?['lastCheckedAt']:[]),...(Object.hasOwn(guard,'scope')?['scope']:[])])||typeof guard.enabled!=='boolean'||Object.hasOwn(guard,'lastCheckedAt')&&(!time(guard.lastCheckedAt)||guard.lastCheckedAt>w.minute)||Object.hasOwn(guard,'scope')&&!normalizeGuardianScope(guard.scope)))throw Error('valley_spirit_guard_state');
  if(Object.hasOwn(w,'valleySpiritClockPaused')&&(w.valleySpiritClockPaused!==true||!w.clock.paused))throw Error('valley_spirit_manual_pause_state');
  if(Object.hasOwn(w,'valleySpiritAdvance')&&(!advance||!exact(advance,['until','pauseAtEnd'])||!time(advance.until)||advance.until<w.minute||typeof advance.pauseAtEnd!=='boolean'||w.valleySpiritClockPaused))throw Error('valley_spirit_advance_state');
- if(!entries.length){if(guard?.enabled||guard?.lastCheckedAt!==undefined||w.valleySpiritClockPaused||advance)throw Error('valley_spirit_control_missing_authorization');
+ if(!entries.length){if(guard?.enabled||guard?.lastCheckedAt!==undefined||guard?.scope!==undefined||w.valleySpiritClockPaused||advance)throw Error('valley_spirit_control_missing_authorization');
   if(w.buildings?.some(b=>b.id.startsWith('valley-spirit-building:'))||w.resources?.some(r=>r.id.startsWith('valley-spirit-resource:')))throw Error('valley_spirit_created_object_missing_receipt');
   refreshSpiritWeatherWindows(w,entries);return;}
  if(!supportsValleySpiritEffects(w))throw Error('valley_spirit_effects_unsupported_world');
@@ -116,6 +119,7 @@ export function validateValleySpiritEffects(w:World):void{
  if(w.resources.some(r=>r.id.startsWith('valley-spirit-resource:')&&!createdResourceIds.has(r.id)))throw Error('valley_spirit_created_object_missing_receipt');
  const ordered=[...entries].sort((a,b)=>Number(a.id.slice((w.id+':event:').length))-Number(b.id.slice((w.id+':event:').length)));
  let authorized=false,everAuthorized=false,lastAid:number|undefined,pending:{until:number;pauseAtEnd:boolean}|undefined,manualRequested=false,previousMinute=-1;
+ let activeScope:ValleySpiritGuardianScope|undefined;
  const reliefTimes=new Map<string,number>();
  const liveCreatedBuildings=new Set<string>();
  for(const event of ordered){
@@ -129,13 +133,14 @@ export function validateValleySpiritEffects(w:World):void{
   if(f.effect.type==='building.remove'&&!liveCreatedBuildings.delete(f.effect.targetId))throw Error('valley_spirit_building_lifecycle');
   if(f.origin==='guardian'){
    const key=guardianReliefKey(f.effect),prior=key===undefined?undefined:reliefTimes.get(key);
-   if(!authorized||!key||!boundedGuardianReceipt(w,f)||lastAid!==undefined&&event.at-lastAid<GUARDIAN_INTERVAL||prior!==undefined&&event.at-prior<GUARDIAN_COOLDOWN)
+   if(!authorized||!key||!guardianScopeAllows(w,activeScope,f.effect)||!boundedGuardianReceipt(w,f)||lastAid!==undefined&&event.at-lastAid<GUARDIAN_INTERVAL||prior!==undefined&&event.at-prior<GUARDIAN_COOLDOWN)
     throw Error('valley_spirit_guard_unauthorized_fact');
    lastAid=event.at;reliefTimes.set(key,event.at);
   }
   if(f.effect.type==='guardian.set'){
    if(!('detail'in f)||f.detail.before!==authorized)throw Error('valley_spirit_guard_policy_history');
    authorized=f.effect.enabled;
+   if(f.effect.scope)activeScope={...f.effect.scope};
    if(authorized)everAuthorized=true;
   }
   if((f.effect.type==='clock.advance'||f.effect.type==='clock.pause')&&pending&&event.at>=pending.until){
@@ -148,7 +153,7 @@ export function validateValleySpiritEffects(w:World):void{
   }
  }
  if([...liveCreatedBuildings].some(id=>w.buildings.filter(b=>b.id===id).length!==1)||w.buildings.some(b=>b.id.startsWith('valley-spirit-building:')&&!liveCreatedBuildings.has(b.id)))throw Error('valley_spirit_building_lifecycle');
- if(authorized!==(guard?.enabled??false))throw Error('valley_spirit_guard_policy_mismatch');
+ if(authorized!==(guard?.enabled??false)||!isDeepStrictEqual(activeScope,guard?.scope))throw Error('valley_spirit_guard_policy_mismatch');
  if(guard?.lastCheckedAt!==undefined&&!everAuthorized||lastAid!==undefined&&(guard?.lastCheckedAt===undefined||guard.lastCheckedAt<lastAid))throw Error('valley_spirit_guard_check_mismatch');
  if(advance&&(!pending||advance.until!==pending.until||advance.pauseAtEnd!==pending.pauseAtEnd))throw Error('valley_spirit_advance_missing_authorization');
  if(pending&&pending.until>w.minute&&!advance)throw Error('valley_spirit_advance_missing_state');
@@ -193,8 +198,7 @@ export function assertValleySpiritEffectAdvance(previous:World|null,next:World):
   for(const effect of latest.values())assertStaticEffectState(next,effect);
  }
 }
-function result(event:WorldEvent,status:ValleySpiritEffectResult['status']):ValleySpiritEffectResult{
- const fact=event.valleySpiritEffect!;
+export function spiritReceiptResult(event:WorldEvent,fact:ValleySpiritEffectFact,status:ValleySpiritEffectResult['status']):ValleySpiritEffectResult{
  const base={status,commandId:fact.commandId,eventId:event.id,message:event.text,effect:structuredClone(fact.effect),origin:fact.origin??'player' as SpiritOrigin};
  if('startsAt'in fact)return {...base,startsAt:fact.startsAt,endsAt:fact.endsAt};
  if('amount'in fact)return {...base,amount:fact.amount,targetId:fact.effect.targetId,...(fact.createdResourceId?{createdResourceId:fact.createdResourceId}:{})};
@@ -205,7 +209,7 @@ function result(event:WorldEvent,status:ValleySpiritEffectResult['status']):Vall
 function completed(draft:World,event:WorldEvent,status:'applied'|'scheduled'):ValleySpiritEffectResult{
  assertStaticEffectState(draft,event.valleySpiritEffect!.effect);
  validateValleySpiritEffects(draft);validateMvpClimate(draft);
- return result(event,status);
+ return spiritReceiptResult(event,event.valleySpiritEffect!,status);
 }
 export function readValleySpiritEffect(w:World,commandId:string,requestDigest:string):ValleySpiritEffectResult|undefined{
  if(!idValid(commandId)||!digestValid(requestDigest))return rejected(commandId,'干预请求标识无效。');
@@ -213,7 +217,7 @@ export function readValleySpiritEffect(w:World,commandId:string,requestDigest:st
  const events=w.events.filter(e=>e.valleySpiritEffect?.commandId===commandId);
  if(!events.length)return undefined;
  if(events.length!==1||events[0]!.valleySpiritEffect!.requestDigest!==requestDigest)return rejected(commandId,'此请求标识已被另一项干预使用，不能重复应用。');
- return result(events[0]!,'duplicate');
+ return spiritReceiptResult(events[0]!,events[0]!.valleySpiritEffect!,'duplicate');
 }
 /** Reuse ordinary finite gatherable food. The common house has no fictional
  * stock account: this is a real, visible, non-renewing outdoor source. */
@@ -221,8 +225,8 @@ function publicFoodSite(w:World,b:Building,effect:ResourceEffect,commandId:strin
  if(b.ownerId!=='commons'||b.condition<=0||!w.mvpResources||!['berry','fruit'].includes(effect.item)||w.resources.length>=256||!walkable(w,b.door))return;
  const id=foodSiteId(commandId);
  if([...w.resources,...w.buildings,...w.plots,...w.residents].some(v=>v.id===id))return;
- const reachable=reachableTiles(w),positions:Vec[]=[];
- const protectedPoints=[w.map.entrance,...w.buildings.map(v=>v.door),
+ const reachable=reachableTiles(w),positions:Vec[]=[],shrineAt=resolveShrineAt(w);
+ const protectedPoints=[w.map.entrance,shrineAt,...w.buildings.map(v=>v.door),
   ...w.residents.flatMap(r=>[r.at,...(r.activity?[r.activity.target,...r.activity.path]:[]),...(r.plan?.actions.flatMap(a=>a.type==='move'?[a.to]:[])??[])])];
  for(let y=Math.max(1,b.door.y-7);y<=Math.min(w.map.height-2,b.door.y+7);y++)
   for(let x=Math.max(1,b.door.x-7);x<=Math.min(w.map.width-2,b.door.x+7);x++){
@@ -272,6 +276,8 @@ export function applyValleySpiritEffect(draft:World,commandId:string,value:unkno
    for(const plot of draft.mvpSoil?.plots??[])resetSoilSegment(draft,plot.plotId);
    refreshMvpClimatePoint(draft);
   }
+  onValleySpiritEffectApplied(draft,event);
+  recordMiracleWitnesses(draft,event);
   return completed(draft,event,immediate?'applied':'scheduled');
  }
  if(effect.type!=='resource.create'){
@@ -283,6 +289,8 @@ export function applyValleySpiritEffect(draft:World,commandId:string,value:unkno
    emitLedgerEvent(draft,{kind:'system',actors:[],place:changed.place,valleySpiritEffect:fact,text});
   if(changed.recipient){if(event.witnesses.length!==1||event.witnesses[0]!==changed.recipient.id)throw Error('valley_spirit_message_delivery_mismatch');changed.recipient.revision++;}
   changed.relationEvidence?.(event.id);
+  onValleySpiritEffectApplied(draft,event);
+  recordMiracleWitnesses(draft,event);
   return completed(draft,event,effect.type==='clock.advance'?'scheduled':'applied');
  }
  const residents=draft.residents.filter(r=>r.id===effect.targetId),sources=draft.resources.filter(r=>r.id===effect.targetId),buildings=draft.buildings.filter(b=>b.id===effect.targetId);
@@ -295,6 +303,8 @@ export function applyValleySpiritEffect(draft:World,commandId:string,value:unkno
   draft.resources.push(node);
   const event=emitLedgerEvent(draft,{kind:'system',actors:[],place:node.at,valleySpiritEffect:{commandId,requestDigest,effect,origin,amount:effect.amount,before:0,after:effect.amount,createdResourceId:node.id},
    text:`谷灵在${b.name}门外（${node.at.x},${node.at.y}）生成${effect.amount}份${itemLabels[effect.item]}的有限公共采集点，不自然再生；居民按实际发现、自主前往采集，未增加虚构仓库库存。`});
+  onValleySpiritEffectApplied(draft,event);
+  recordMiracleWitnesses(draft,event);
   return completed(draft,event,'applied');
  }
  const person=residents[0],source=sources[0];
@@ -316,5 +326,7 @@ export function applyValleySpiritEffect(draft:World,commandId:string,value:unkno
  else source!.amount=after;
  const event=emitLedgerEvent(draft,{kind:'system',actors:[],place,valleySpiritEffect:{commandId,requestDigest,effect,origin,amount:effect.amount,before,after},
   text:(origin==='guardian'?'自主守护：':'')+`谷灵在${targetName}${person?'的随身库存':'中'}生成${effect.amount}份${itemLabels[effect.item]}（存量${before}→${after}），未替居民决定行动。`});
+ onValleySpiritEffectApplied(draft,event);
+ recordMiracleWitnesses(draft,event);
  return completed(draft,event,'applied');
 }

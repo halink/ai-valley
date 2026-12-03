@@ -1,6 +1,6 @@
 import {goods} from '../shared/items.js';
 import {commonsStay} from '../shared/commons.js';
-import {residentialStay} from '../shared/premises.js';
+import {leaseBed,residentialStay} from '../shared/premises.js';
 import {residentBed,roomLayout,roomPath,sleepBuilding} from '../shared/rooms.js';
 import type {Action,Resident,World} from '../shared/types.js';
 import {findPath,same} from './navigation.js';
@@ -27,7 +27,7 @@ export function selfCareReason(w:World,r:Resident,a:Action):string|null {
   if(!Number.isFinite(a.minutes)||a.minutes<1||a.minutes>720)return '睡眠时长须在1–720分钟之间';
   const b=sleepBuilding(w,r,a);bedBuilding=b;
   if(!b||!r.knownBuildings.includes(b.id)||b.condition<=0)return '本人没有这处已知且仍有效的睡床使用权';
-  const index=a.buildingId?commonsStay(w,r,b.id)?.bed??(residentialStay(w,r.id,b.id)?0:null):residentBed(w,r,b);
+  const index=a.buildingId?commonsStay(w,r,b.id)?.bed??leaseBed(residentialStay(w,r.id,b.id),r.id):residentBed(w,r,b);
   if(index===null||index===undefined||!Number.isInteger(index)||index<0||index>=b.capacity)return '本人没有可使用的真实床位';
   const layout=roomLayout(w,b),slot=layout.slots.find(s=>s.key==='bed:'+index);
   if(!slot||roomPath(layout,r.inside===b.id?r.roomAt??{x:-1,y:-1}:layout.entry,slot.at)===null)return '本人当前位置至实际床位没有可达室内路线';

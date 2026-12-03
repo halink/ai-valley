@@ -1,3 +1,4 @@
+import {regionalHabitat} from './regional-wildlife.js';
 import {beastNames,disasterContains,type FrontierHazardState,type LocalWildSpecies,type WildBeast} from '../shared/frontier-hazards.js';
 import type {Vec,World} from '../shared/types.js';
 import {emitEvent} from './events.js';
@@ -30,6 +31,9 @@ export function initializeWildlifePopulation(w:World,s:FrontierHazardState){
 export function recordWildlifeExit(w:World,b:WildBeast,reason:'deaths'|'tamed'){
  if(!isLocalWildSpecies(b.species)||!living(b)||!w.frontierHazards)return;
  initializeWildlifePopulation(w,w.frontierHazards);
+ if(b.regionalJourney){
+  note(w,b,`${beastNames[b.species]}前往${b.regionalJourney.toName}的迁移因${reason==='tamed'?'被实际驯化':'死亡'}结束。`,[b.id]);delete b.regionalJourney;
+ }
  w.frontierHazards.wildlifePopulation!.species[b.species][reason]++;
 }
 
@@ -41,6 +45,7 @@ export function safeWildlifeBank(w:World,shore:Vec):boolean {
 
 /** Existing food and drinking places must be physically reachable, not merely in the same species record. */
 export function localWildlifeHabitat(w:World,b:WildBeast){
+ const regional=w.frontierSeasons?regionalHabitat(w,b):undefined;if(regional)return regional;
  const s=w.frontierHazards!,patch=s.foodPatches.find(p=>p.id==='habitat:'+b.species);
  const food=patch&&route(w,b.at,patch.at,72)!==null?patch.amount:0;
  const spring=w.resources.some(r=>r.kind==='spring'&&r.amount>=1&&r.floodDamage?.clearedAt!==null&&
@@ -82,13 +87,14 @@ export function reviewWildlifePopulation(w:World,s:FrontierHazardState,create:Fa
     let id:string;do{id=`beast:${kind}:${s.nextBeastSerial++}`;}while(s.beasts.some(b=>b.id===id)||w.industry?.animals.some(b=>b.id===id));
     const baby=create(w,kind,id,mother.den);
     Object.assign(baby,{at,bornAt:w.minute,sex:s.nextBeastSerial%2?'female':'male',health:90,hunger:35,motherId:mother.id,sireId:pregnancy.sireId});
+    if(mother.regionalHome)baby.regionalHome=structuredClone(mother.regionalHome);
     s.beasts.push(baby);stock.born++;delete mother.pregnancy;mother.lastBredAt=w.minute;mother.hunger=Math.min(100,mother.hunger+15);
     note(w,baby,`一只${beastNames[kind]}幼崽在亲代附近实际出生，沿用有限食源与种群容量。`,[baby.id,mother.id,pregnancy.sireId]);
     continue;
    }
-   if(!capable(w,mother)||habitat.food<3||!habitat.watered||occupied()>=stock.capacity||
+   if(mother.regionalJourney||!capable(w,mother)||habitat.food<3||!habitat.watered||occupied()>=stock.capacity||
     mother.lastBredAt!==undefined&&w.minute-mother.lastBredAt<rules[kind].gestation*DAY)continue;
-   const sire=s.beasts.find(b=>b.species===kind&&b.sex==='male'&&capable(w,b)&&!related(mother,b)&&route(w,mother.at,b.at,5)!==null);
+   const sire=s.beasts.find(b=>b.species===kind&&b.sex==='male'&&!b.regionalJourney&&capable(w,b)&&!related(mother,b)&&route(w,mother.at,b.at,5)!==null);
    if(!sire)continue;
    mother.pregnancy={dueAt:w.minute+rules[kind].gestation*DAY,sireId:sire.id};
    note(w,mother,`${beastNames[kind]}开始孕育，已为一只幼崽预留有限种群位置。`,[mother.id,sire.id]);

@@ -1,3 +1,4 @@
+import {visibleHazardSign} from './hazard-warnings.js';
 import {disasterContains,type FrontierDisaster} from '../shared/frontier-hazards.js';
 import type {Building,Resident,World} from '../shared/types.js';
 import {canObserve} from './knowledge.js';
@@ -10,6 +11,7 @@ export function buildingSheltersFrom(b:Building,d:FrontierDisaster):boolean {
  return b.condition>=35&&(d.kind==='windstorm'||(d.footprint?!disasterContains(d,b.door):distance(b.door,d.at)>Math.floor(d.radius/2)));
 }
 export function canSeeDisaster(w:World,r:Resident,d:FrontierDisaster):boolean {
+ if(w.frontierSeasons)return !!visibleHazardSign(w,r,d);
  return d.phase!=='ended'&&canObserve(w,r)&&distance(r.at,d.at)<=d.radius+9;
 }
 export function safeFrontierShelter(w:World,b:Building):boolean {

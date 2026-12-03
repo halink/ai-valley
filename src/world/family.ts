@@ -1,4 +1,6 @@
+import {recordVisitorInvitation,recordVisitorWithdrawal,recordVisitorReply} from './reception-letter.js';
 import {commonsLeaseCount} from '../shared/commons.js';
+import {relieveFrontierThirst} from './frontier-seasons.js';
 import {selfCareReason} from './self-care.js';
 import {coLocated} from './proximity.js';
 import {foodTransaction} from './food.js';
@@ -26,29 +28,37 @@ export function ageAllowsChoice(age:number, action:Action):boolean {
   (action.operation==='withdraw'||action.operation==='consent'&&action.accept===false))return true;
  // A capable young passenger retains a refusal or stop; transport rules still
  // verify whose offer or journey the decision concerns.
+ if(action.type==='outsideAid'&&['assentChildRequest','refuseChildRequest'].includes(action.operation))return true;
+ if(action.type==='waterRescue')return action.operation==='refuse'||age>=6;
  if(age<6)return action.type==='health'&&['declineRescue','cancelRescue'].includes(action.operation);
  switch(action.type){
+  case 'stationHome': return !['offer'].includes(action.operation);
+  case 'basinFamily': return ['sign','decline','depart'].includes(action.operation);
+  case 'basinHome': return action.operation==='sleep';
   case 'personalFoodGift': return ['accept','decline','return'].includes(action.operation)||age>=13;
   case 'regionSurvey': return ['read','object'].includes(action.operation);
-  case 'waterSupply': return ['fillSpring','load','drink','drinkPublic','acceptVessel','declineVessel'].includes(action.operation);
-  case 'frontierHazard': return action.operation==='shelter'||action.operation==='retreat';
+  case 'waterSupply': return ['fillSpring','load','drink','drinkCarried','drinkPublic','acceptVessel','declineVessel'].includes(action.operation);
+  case 'frontierHazard': return action.operation==='shareWarning'||action.operation==='carryWarning'||action.operation==='shelter'||action.operation==='retreat';
   case 'industry': return action.operation==='shoreRest'||age>=13&&(action.operation==='fish'||action.operation==='equip'&&action.tool==='rod');
-  case 'culture': return ['rsvp','withdraw','attend','speak','take','invite'].includes(action.operation);
+  case 'premises': return ['accept','decline','surrender'].includes(action.operation);
+  case 'buildingMigration': return ['review','accept','decline','revoke'].includes(action.operation);
+  case 'culture': return ['rsvp','declineInvite','withdraw','attend','speak','take','invite','teachCustom','acceptCustom','declineCustom','practiceCustom'].includes(action.operation);
   case 'social': case 'promise': return true;
-  case 'ferry': return ['reserve','board','disembark'].includes(action.operation);
+  case 'ferry': return ['reserve','board','disembark','acceptDiversion','refuseDiversion'].includes(action.operation);
   case 'household': return ['acceptGift','declineGift'].includes(action.operation);
+  case 'regionalCare': return ['sign','refuse','withdraw','eatMeal','declineMeal'].includes(action.operation);
   case 'familyRelocation': return ['accept','decline','withdraw','arrive'].includes(action.operation);
   case 'emergencyCare': return ['accept','withdraw','inspect','requestHelp','postHelp','sendHelp','readHelp','withdrawHelp','visitHelp'].includes(action.operation);
   case 'adoption': return ['consent','withdraw'].includes(action.operation);
   case 'agency': return true;
-  case 'shareFoodSource': case 'talk': case 'move': case 'wait': case 'eat': case 'sleep': case 'learn': case 'familyConsent': return true;
+  case 'bridgeReport': case 'shareFoodSource': case 'talk': case 'move': case 'wait': case 'eat': case 'sleep': case 'learn': case 'familyConsent': return true;
   case 'respond': return true; // Relationship and other adult agreements are checked at acceptance.
   case 'gather': return true; // Personal berry picking and fetching water are filtered by resource at execution.
   case 'cook': return age>=13;
-  case 'outsideAid': return ['post','withdraw','collect'].includes(action.operation);
+  case 'outsideAid': return ['post','withdraw','collect','readHallReceipt','visitHallPost','postAtHall','assentChildRequest','refuseChildRequest'].includes(action.operation);
   case 'commons': return action.operation!=='donateFood';
   case 'publicDuty': return action.operation==='receive'||action.operation==='inspect';
-  case 'production': return ['emergencyEstateRation','custodyAccept','custodyObject','custodyEnd'].includes(action.operation);
+  case 'production': return action.operation==='custodyAppeal'&&['visit','collect','file','withdraw','sealRemote','postRemote'].includes(action.appealStep??'')||['emergencyEstateRation','custodyPetition','custodyAccept','custodyObject','custodyEnd'].includes(action.operation);
   case 'funerary': return ['visit','verify','notify','readDeathRecord'].includes(action.operation);
   case 'longCare': return ['assent','decline','cancel','observe','notify','approveHandoff','declineHandoff'].includes(action.operation);
   case 'health': return ['accept','decline','cancel','receive','selfTreat','acceptRescue','declineRescue','cancelRescue'].includes(action.operation);
@@ -61,6 +71,8 @@ export function ageAllowsAction(w:World,r:Resident,action:Action):boolean {
  const age=years(w,r);
  if(age>=18)return true;
  if(!ageAllowsChoice(age,action))return false;
+ if(action.type==='buildingMigration')return !!w.buildingMigrations?.some(m=>m.id===action.migrationId&&m.residentProposal?.parties.some(p=>p.residentId===r.id));
+ if(action.type==='premises')return !!w.economy?.leases?.some(l=>l.id===action.leaseId&&l.tenantId!==r.id&&(l.sharedHome?.members.some(m=>m.personId===r.id&&m.leftAt===undefined)||l.sharedSite?.required.includes(r.id)));
  if(action.type==='gather'){
   const resource=w.resources.find(s=>s.id===action.resourceId);
   return (resource?.kind==='bush'||resource?.kind==='spring') && action.quantity<=3;
@@ -195,7 +207,7 @@ function finishFamilyActionAtomic(w:World,actor:Resident,action:FamilyAction):Re
   const inputs=foodFlowInputs(w,'person:'+actor.id,{[food]:1,water:1},1),hungerBefore=child.hunger;
   const foodBefore=actor.inventory[food]!,waterBefore=actor.inventory.water!;
   actor.inventory[food]!--;actor.inventory.water!--;
-  child.hunger=Math.max(0,child.hunger-48);child.health=Math.min(100,child.health+3);
+  relieveFrontierThirst(w,child.id,1);child.hunger=Math.max(0,child.hunger-48);child.health=Math.min(100,child.health+3);
   const event=emitEvent(w,{kind:'care',actors:[actor.id,child.id],place:{...child.at},text:`${actor.name}坐在${child.name}身边，用自己的${food==='meal'?'餐食':'芜菁泥'}和水喂了孩子一餐。`,
    audit:{authority:'guardian',scope:['feed-child'],rule:'family/feeding@1',providerId:actor.id,evidence:`guardian:${child.id}:${actor.id}`,resources:{[food]:1,water:1},termination:'这次喂养完成'}});
   if(inputs&&actor.activity?.action.type==='tendChild'){
@@ -287,13 +299,15 @@ function finishHousing(w:World,actor:Resident,action:Extract<Action,{type:'invit
    return fail('需要空床、产权人和在场的受邀成年人');
   if(guest.homeInvitation&&guest.homeInvitation.expiresAt>w.minute)return fail('对方还有正在考虑的同住邀请');
   guest.homeInvitation={hostId:actor.id,buildingId:home.id,expiresAt:w.minute+DAY};
-  emitEvent(w,{kind:'relationship',actors:[actor.id,guest.id],place:actor.at,text:`${actor.name}邀请${guest.name}同住，等待对方决定。`});
+  const e=emitEvent(w,{kind:'relationship',actors:[actor.id,guest.id],place:actor.at,text:`${actor.name}邀请${guest.name}同住，等待对方决定。`});
+  recordVisitorInvitation(w,actor,guest,home,e);
   return {ok:true};
  }
  const invitee=w.residents.find(p=>p.id===action.targetId&&p.homeInvitation?.hostId===actor.id);
  if(!action.accept && invitee){
-  delete invitee.homeInvitation;
-  emitEvent(w,{kind:'relationship',actors:[actor.id,invitee.id],place:actor.at,text:`${actor.name}撤回了给${invitee.name}的同住邀请。`});
+  const source=invitee.homeInvitation?.event;delete invitee.homeInvitation;
+  const e=emitEvent(w,{kind:'relationship',actors:[actor.id,invitee.id],place:actor.at,text:`${actor.name}撤回了给${invitee.name}的同住邀请。`});
+  recordVisitorWithdrawal(w,source,e);
   return {ok:true};
  }
  const invitation=actor.homeInvitation;
@@ -301,7 +315,8 @@ function finishHousing(w:World,actor:Resident,action:Extract<Action,{type:'invit
  const host=w.residents.find(p=>p.id===invitation.hostId);
  if(!action.accept){
   delete actor.homeInvitation;
-  emitEvent(w,{kind:'relationship',actors:[actor.id,...(host?[host.id]:[])],place:actor.at,text:`${actor.name}婉拒了同住邀请。`});
+  const e=emitEvent(w,{kind:'relationship',actors:[actor.id,...(host?[host.id]:[])],place:actor.at,text:`${actor.name}婉拒了同住邀请。`});
+  recordVisitorReply(w,invitation.event,e,'declined');
   return {ok:true};
  }
  const home=w.buildings.find(b=>b.id===invitation.buildingId);
@@ -315,8 +330,9 @@ function finishHousing(w:World,actor:Resident,action:Extract<Action,{type:'invit
  home.residents.push(actor.id);actor.homeId=home.id;actor.residency='resident';actor.revision++;
  if(!actor.knownBuildings.includes(home.id))actor.knownBuildings.push(home.id);
  delete actor.homeInvitation;
- emitEvent(w,{kind:'arrival',populationChange:visiting?'settle':'moveHome',actors:[actor.id,host.id],place:{...home.door},
+ const e=emitEvent(w,{kind:'arrival',populationChange:visiting?'settle':'moveHome',actors:[actor.id,host.id],place:{...home.door},
   text:`${actor.name}接受了${host.name}的邀请，实际搬进了${home.name}。`});
+ recordVisitorReply(w,invitation.event,e,'accepted');
  return {ok:true};
 }
 

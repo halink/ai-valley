@@ -1,12 +1,17 @@
+import {recordFaunaDay} from './fauna-chronicle.js';
 import {disasterContains} from '../shared/frontier-hazards.js';
 import {fishSpecies,fishBreeding,habitatSpecies,type FishSpecies,type FishSpeciesStock} from '../shared/fish-species.js';
 import {emitEvent} from './events.js';
 import type {Resident,Vec,World} from '../shared/types.js';import {calendar,DAY} from './time.js';import {fishingDefaults,fishNames,type FishHabitat} from '../shared/fishing-rules.js';import {processDefinition} from './process-definitions.js';
 import {distance,walkable} from './navigation.js';
 import type {FishPool} from '../shared/industry.js';
+import {insideGardenBounds} from '../shared/suzhou-garden.js';
 export {fishNames};export type {FishHabitat};
 export const fishingDefinition=(w:World,key?:string)=>processDefinition(w,'ecology/fishing-process',fishingDefaults,'life',key);
-export function fishHabitat(w:World,at:Vec):FishHabitat{return at.y>=w.map.height*.7&&at.x>=w.map.width*.5?'coast':at.y<w.map.height*.3?'lake':'river';}
+export function fishHabitat(w:World,at:Vec):FishHabitat{
+ if(w.map.suzhouGarden)return w.map.suzhouGarden.lakeAreas?.some(box=>insideGardenBounds(box,at))?'lake':'river';
+ return at.y>=w.map.height*.7&&at.x>=w.map.width*.5?'coast':at.y<w.map.height*.3?'lake':'river';
+}
 export const fishingKey=(at:Vec)=>`${Math.floor(at.x/32)},${Math.floor(at.y/32)}`;
 function waterTile(w:World,{x,y}:Vec):boolean {
  return Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<w.map.width&&y<w.map.height&&w.map.tiles[y*w.map.width+x]==='water';
@@ -62,6 +67,7 @@ export function fishWindow(w:World,at:Vec,species?:FishSpecies){
 }
 const emptySpecies=(amount=0,progress=0):FishSpeciesStock=>({amount,progress,opening:amount,born:0,caught:0,eaten:0,arrived:0,departed:0});
 function poolHabitat(w:World,water:Vec,p?:FishPool):FishHabitat {
+ if(w.map.suzhouGarden)return fishHabitat(w,water);
  const bounds=p?.habitatBounds??{x:w.map.width,y:w.map.height};
  return water.y>=bounds.y*.7&&water.x>=bounds.x*.5?'coast':water.y<bounds.y*.3?'lake':'river';
 }
@@ -96,7 +102,7 @@ export function advanceFishing(w:World){
    for(const kind of species){
     const stock=p.species![kind];if(!stock)continue;
     if(stock.amount<1||p.amount>=rules.capacity){stock.progress=0;continue;}
-    if(!fishBreeding[kind].includes(season)||!p.shoal||!waterTile(w,p.shoal.at)||floodAt(w,p.shoal.at))continue;
+    if(!fishBreeding[kind].includes(season)||!p.shoal||!waterTile(w,p.shoal.at)||floodAt(w,p.shoal.at)||lowShallows(w,p.shoal.at,p))continue;
     stock.progress+=(to-from)*rules.capacity/(rules.renewalDays*DAY*species.length)*rate;
     const born=Math.min(rules.capacity-p.amount,Math.floor(stock.progress+1e-9));
     stock.amount+=born;stock.born+=born;stock.progress-=born;p.amount+=born;
@@ -109,6 +115,7 @@ export function advanceFishing(w:World){
   advanceShoal(w,key,p);
  }
  migrateFish(w);
+ if(!w.clock.paused)recordFaunaDay(w);
 }
 
 /** A daily exchange requires a real, bounded water route between two registered shoals. */
@@ -132,17 +139,21 @@ function migrateFish(w:World){
  for(const [key,p] of Object.entries(pools).sort(([a],[b])=>a.localeCompare(b))){
   if(day<=(p.lastMigrationDay??day))continue;p.lastMigrationDay=day;
   if(!p.shoal||floodAt(w,p.shoal.at))continue;
+  const seekingRefuge=lowShallows(w,p.shoal.at,p);
   const [x,y]=key.split(',').map(Number),neighbors=[`${x-1},${y}`,`${x+1},${y}`,`${x},${y-1}`,`${x},${y+1}`];
   let moved=false;
   for(const other of neighbors){
    const target=pools[other];if(!target?.shoal||received.has(other)||target.amount>=fishingDefinition(w,target.definition).rules.capacity||floodAt(w,target.shoal.at))continue;
-   const species=fishSpecies.find(kind=>(target.habitats??[target.habitat!]).some(h=>habitatSpecies[h].includes(kind))&&(opening.get(key)?.[kind]??0)>=2&&(p.species?.[kind]?.amount??0)>=(opening.get(other)?.[kind]??0)+2);
+   if(lowShallows(w,target.shoal.at,target)||seekingRefuge&&waterDepth(w,target.shoal.at)<3)continue;
+   const species=fishSpecies.find(kind=>(target.habitats??[target.habitat!]).some(h=>habitatSpecies[h].includes(kind))&&
+    (seekingRefuge?(opening.get(key)?.[kind]??0)>=1&&(p.species?.[kind]?.amount??0)>=1:
+     (opening.get(key)?.[kind]??0)>=2&&(p.species?.[kind]?.amount??0)>=(opening.get(other)?.[kind]??0)+2));
    if(!species||!connectedPools(w,p,target,new Set([key,other])))continue;
    const source=p.species![species]!,dest=target.species![species]??=emptySpecies();
    source.amount--;source.departed++;p.amount--;dest.amount++;dest.arrived++;target.amount++;received.add(other);moved=true;
-   target.shoal.activity=activityAt(w,target.shoal.at);target.shoal.nextMoveAt=w.minute+12;
+   target.shoal.activity=activityAt(w,target.shoal.at,target);target.shoal.nextMoveAt=w.minute+12;
    if(target.amount>=fishingDefinition(w,target.definition).rules.capacity){for(const stock of Object.values(target.species!))stock!.progress=0;target.progress=0;}
-   emitEvent(w,{kind:'hazard',actors:[],animalIds:['shoal:'+key,'shoal:'+other],place:{...target.shoal.at},text:`一份${fishNames[species]}沿相连水域从${key}迁至${other}，原水域减一、到达水域加一，没有新增鱼。`});
+   emitEvent(w,{kind:'hazard',actors:[],animalIds:['shoal:'+key,'shoal:'+other],place:{...target.shoal.at},text:`一份${fishNames[species]}${seekingRefuge?'离开枯水浅岸，':''}沿相连水域从${key}迁至${other}，原水域减一、到达水域加一，没有新增鱼。`});
    break;
   }
   if(moved&&p.amount<1)for(const s of Object.values(p.species!))s!.progress=0;
@@ -150,8 +161,13 @@ function migrateFish(w:World){
 }
 
 const waterNeighbors=({x,y}:Vec):Vec[]=>[{x:x+1,y},{x:x-1,y},{x,y:y+1},{x,y:y-1}];
+const waterDepth=(w:World,at:Vec)=>waterNeighbors(at).filter(p=>waterTile(w,p)).length;
+function lowShallows(w:World,at:Vec,p?:FishPool){
+ const weather=w.frontierHazards?.weather;
+ return weather?.enabled===true&&weather.profile==='watershed@1'&&weather.lowWaterSince!==undefined&&poolHabitat(w,at,p)!=='coast'&&waterDepth(w,at)<=2;
+}
 const floodAt=(w:World,at:Vec)=>w.frontierHazards?.disasters.find(d=>d.kind==='flashFlood'&&d.phase==='active'&&disasterContains(d,at));
-const activityAt=(w:World,at:Vec):NonNullable<FishPool['shoal']>['activity']=>floodAt(w,at)?'evadingFlood':fishWindow(w,at).species?'feeding':'resting';
+const activityAt=(w:World,at:Vec,p?:FishPool):NonNullable<FishPool['shoal']>['activity']=>floodAt(w,at)?'evadingFlood':lowShallows(w,at,p)?'seekingDeepWater':fishWindow(w,at).species?'feeding':'resting';
 
 function initializeShoal(w:World,key:string,pool:FishPool){
  const [cx,cy]=key.split(',').map(Number),shore=w.industry?.frontierShore;
@@ -162,24 +178,39 @@ function initializeShoal(w:World,key:string,pool:FishPool){
   const at={x,y},d=distance(at,target);
   if(d<best&&waterTile(w,at)){anchor=at;best=d;}
  }
- pool.shoal=anchor?{anchor,at:{...anchor},nextMoveAt:w.minute+12,activity:activityAt(w,anchor)}:null;
+ pool.shoal=anchor?{anchor,at:{...anchor},nextMoveAt:w.minute+12,activity:activityAt(w,anchor,pool)}:null;
 }
 
 function advanceShoal(w:World,key:string,pool:FishPool){
  if(!pool.shoal||pool.amount<1)return;
  if(!waterTile(w,pool.shoal.at)){
-  // Geometry can change through completed works; the finite stock and recovery are kept.
-  initializeShoal(w,key,pool);return;
+  if(!w.frontierSeasons){initializeShoal(w,key,pool);return;}
+  const school=pool.shoal;
+  const wet=waterNeighbors(school.at).filter(at=>fishingKey(at)===key&&waterTile(w,at)&&!floodAt(w,at));
+  const next=wet.sort((a,b)=>waterDepth(w,b)-waterDepth(w,a))[0];
+  if(!next){
+   if(school.activity!=='isolated')emitEvent(w,{kind:'hazard',actors:[],animalIds:['shoal:'+key],place:{...school.at},text:'原鱼群水点因地形改变而断开。旧片区保留原数量，等待同片区的相邻水格重新接通。'});
+   school.activity='isolated';return;
+  }
+  school.at=next;school.anchor={...next};school.activity=activityAt(w,next,pool);school.nextMoveAt=w.minute+12;
+  emitEvent(w,{kind:'hazard',actors:[],animalIds:['shoal:'+key],place:{...next},text:'原水点改变，鱼群从原格转入实际相邻水格，仍属原片区。'});
+  return;
  }
  const school=pool.shoal;
  const flood=floodAt(w,school.at)??floodAt(w,school.anchor);
- const activity=flood?'evadingFlood':activityAt(w,school.at);
+ const activity=flood?'evadingFlood':activityAt(w,school.at,pool);
  if(w.minute<school.nextMoveAt&&activity===school.activity)return;
- school.activity=activity;school.nextMoveAt=w.minute+(flood?6:activity==='feeding'?12:26);
- const current=school.at,cells=waterNeighbors(current).filter(at=>waterTile(w,at)&&fishingKey(at)===key&&distance(at,school.anchor)<=8);
+ school.activity=activity;school.nextMoveAt=w.minute+(flood?6:activity==='feeding'||activity==='seekingDeepWater'?12:26);
+ const current=school.at,cells=waterNeighbors(current).filter(at=>waterTile(w,at)&&fishingKey(at)===key&&distance(at,school.anchor)<=8&&
+  (flood||activity==='seekingDeepWater'||!lowShallows(w,at,pool)));
  if(!cells.length)return;
+ if(activity==='seekingDeepWater'){
+  const next=cells.filter(at=>!floodAt(w,at)).sort((a,b)=>waterDepth(w,b)-waterDepth(w,a))[0];
+  if(next&&waterDepth(w,next)>waterDepth(w,current))school.at=next;
+  return;
+ }
  const score=(at:Vec)=>{
-  const depth=waterNeighbors(at).filter(p=>waterTile(w,p)).length;
+  const depth=waterDepth(w,at);
   if(flood)return distance(at,flood.at)*4+depth;
   const phase=Math.floor(w.minute/12);
   const motion=((Math.imul(w.seed+at.x,1723)^Math.imul(at.y+phase,43889))>>>0)%17/17;
@@ -192,8 +223,8 @@ function advanceShoal(w:World,key:string,pool:FishPool){
 /** Crossing land, deep water out of reach and active flood current cannot supply a catch. */
 export function shoalWithinReach(w:World,shore:Vec,limit=12):boolean {
  if(w.scenario!=='frontier')return true;
- const source=waterAtShore(w,shore),school=fishingStockAt(w,shore)?.shoal;
- if(!source||!school||!waterTile(w,school.at)||floodAt(w,source)||floodAt(w,school.at)||distance(source,school.at)>limit)return false;
+ const source=waterAtShore(w,shore),pool=fishingStockAt(w,shore),school=pool?.shoal;
+ if(!source||!school||!waterTile(w,school.at)||floodAt(w,source)||floodAt(w,school.at)||lowShallows(w,school.at,pool)||distance(source,school.at)>limit)return false;
  const cells=[{at:source,steps:0}],seen=new Set<number>([source.y*w.map.width+source.x]);
  for(let i=0;i<cells.length;i++){
   const {at,steps}=cells[i];

@@ -30,6 +30,6 @@ static func details(world: Dictionary) -> String:
 		var total := 0
 		for value in saved.values():
 			if (value is int or value is float) and is_finite(float(value)) and value >= 0 and floorf(value) == value: total += int(value)
-		result += "\n已完成留种 %s 次" % total
-	result += "\n到场领种；有限种源不会刷新\n留种：1份芜菁 → 2份种子\n领种、留种均在室内种台完成"
+		result += "\n累计留种处理 %s 份根菜" % total
+	result += "\n到场领种；有限种源不会刷新\n每份芜菁可留2份种子，居民自行决定数量\n领种、留种均在室内种台完成"
 	return result

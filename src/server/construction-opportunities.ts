@@ -3,12 +3,13 @@ import {buildingBlueprints} from '../world/building-blueprints.js';
 import {isInfrastructure} from '../world/infrastructure.js';
 import type {BuildingKind,FormalOpportunity,Resident,World} from '../shared/types.js';
 import type {ConstructionAction} from '../shared/construction.js';
-import {constructionReason,knowsConstruction,neededConstructionMaterials,remainingConstructionWork} from '../world/construction.js';
+import {CONSTRUCTION_INSPECTION_RANGE,constructionReason,knowsConstruction,neededConstructionMaterials,remainingConstructionWork} from '../world/construction.js';
 import {constructionNames} from '../world/construction-sites.js';
 import {productionParcels} from '../world/production.js';
 import {accountBalance} from '../world/economy.js';
 import {distance} from '../world/navigation.js';
 import {ageYears} from '../world/time.js';
+import {footingWaterOptions,requiresFootingWater} from '../world/road-wet-footing.js';
 
 const states={proposed:'等待居民公共表决',planned:'筹备或等待下一阶段',active:'正在分阶段施工',paused:'已停工',abandoned:'保留的未完工部分',completed:'已交付',cancelled:'未开工结束',removed:'已实际拆除'};
 export function constructionNotes(w:World,r:Resident):string {
@@ -37,7 +38,14 @@ export function constructionOpportunities(w:World,r:Resident):FormalOpportunity[
    `${operation==='hire'?'选择':'拒绝'}${w.residents.find(r=>r.id===app.workerId)?.name??'原申请人'}为${p.name}施工${operation==='hire'?`，预存余下${Math.ceil(remainingConstructionWork(p))}分钟的工资，等待其最后确认`:''}`,
    {type:'construction',operation,projectId:p.id,applicantId:app.workerId});
   for(const operation of ['accept','decline'] as const)add(operation+p.id,`${operation==='accept'?'亲自接受':'拒绝'}${p.name}的施工邀请：每实际小时${p.wagePerHour}钱，工资已预存，委托最多十四日，自己决定每次上工`,{type:'construction',operation,projectId:p.id});
-  add('work.'+p.id,`亲自为${p.name}施工30分钟（可填minutes 1–120；一次最多做到当前阶段结束，下一阶段须另作决定；本人产权人的劳动不向自己付薪）`,{type:'construction',operation:'work',projectId:p.id,minutes:30,stage:p.stage});
+  const work={type:'construction' as const,operation:'work' as const,projectId:p.id,minutes:30,stage:p.stage};
+  if(requiresFootingWater(p)){
+   const water=footingWaterOptions(w,r);
+   for(const quality of ['raw','safe'] as const){
+    const bucket=water.find(v=>v.quality===quality);
+    if(bucket)add(`wetWork.${quality}.${p.id}`,`亲到${p.name}压实路基。首次开工用本人桶 ${bucket.id} 的1份${quality==='raw'?'原水（仅供施工）':'安全清水'}；此阶段实做${p.stages[0].minutes}分钟，不预扣水，已用后复工不再扣。未签委托的负责人仅在地基阶段可无薪施工。可填minutes`,{...work,footingBucket:{id:bucket.id,quality}});
+   }
+  }else add('work.'+p.id,`亲自为${p.name}施工30分钟（可填minutes 1–120；一次最多做到当前阶段结束，下一阶段须另作决定；本人产权人的劳动不向自己付薪）`,work);
   for(const [operation,label]of [['quit','退出自己的施工委托，保留已挣工资'],['pause','决定暂停施工，保留进度、原料和资金'],['resume','决定从现有实际进度复工'],['cancel','结束本次工程，结清未用资金，保留已施工部分及材料归属'],['collect','亲自领取此处属于本人的未用或回收材料']] as const)add(operation+p.id,`${label}：${p.name}`,{type:'construction',operation,projectId:p.id});
   for(const c of p.workers.filter(c=>['offered','active'].includes(c.status)))add('release.'+p.id+'.'+c.workerId,`结束${w.residents.find(r=>r.id===c.workerId)?.name??'该施工者'}的具体施工委托，已挣工资保留，其他施工者的约定继续`,{type:'construction',operation:'release',projectId:p.id,applicantId:c.workerId});
   add('dismantle.'+p.id,`亲自拆除${p.name}的未完工遗留部分，本次30分钟（可填minutes 1–120，总需120分钟，实际回收一半木石后释放土地）`,{type:'construction',operation:'dismantle',projectId:p.id,minutes:30});
@@ -45,14 +53,28 @@ export function constructionOpportunities(w:World,r:Resident):FormalOpportunity[
  // Terrain proposals remain individual choices; public voting and actual staged work still follow.
  if(!r.inside&&r.residency==='resident'){
   const terms={scope:'public' as const,wagePerHour:6,prices:{wood:2,stone:2}};
+  const bridgeDefinition=w.definitions[w.activeDefinitions['infrastructure/bridge']];
+  const bridgeLimit=Math.min(Number(bridgeDefinition?.data.maximumLength)||0,CONSTRUCTION_INSPECTION_RANGE);
+  const {tiles,width,height}=w.map;
+  // Inspect one extra water tile to distinguish the real far bank from the length limit.
+  const scanLimit=Math.max(3,bridgeLimit+1);
   for(const [direction,dx,dy]of [['east',1,0],['south',0,1],['west',-1,0],['north',0,-1]] as const){
    const at={x:r.at.x+dx,y:r.at.y+dy},end={x:r.at.x+dx*4,y:r.at.y+dy*4};
    add('road.'+direction,`提议在眼前沿${direction==='east'?'东':direction==='west'?'西':direction==='north'?'北':'南'}方向铺4格道路；每格1木2石、20分钟，公共用地与预算须分别表决，分阶段施工才生效。可填name、wagePerHour、prices、x/y/endX/endY`,{type:'construction',operation:'propose',kind:'road',at,end,direction,...terms});
-   let length=0;while(length<12&&w.map.tiles[(at.y+dy*length)*w.map.width+at.x+dx*length]==='water')length++;
-   if(length){const bridgeEnd={x:at.x+dx*(length-1),y:at.y+dy*(length-1)};
-    add('bridge.'+direction,`提议从眼前岸边架设${length}格桥连接另一岸，每格5木2石、60分钟，仍须实际公共表决、供料与施工。可填name、wagePerHour、prices`,{type:'construction',operation:'propose',kind:'bridge',at,end:bridgeEnd,direction,...terms});
-    const pier=Math.min(3,length);add('dock.'+direction,`提议在眼前水岸修建${pier}格码头平台，每格6木2石、90分钟，可供实际步行到水边及垂钓；公共用地与预算须另行表决。可填name、wagePerHour、prices`,{type:'construction',operation:'propose',kind:'dock',at,end:{x:at.x+dx*(pier-1),y:at.y+dy*(pier-1)},direction,...terms});
+   if(w.frontierSeasons?.worldId===w.id)add('roadWet.'+direction,`提议在眼前向${{east:'东',west:'西',north:'北',south:'南'}[direction]}新铺4格湿压土路。木石照原用量。表决后首次实际开工用施工人自有原桶1份水，地基工时为干铺的四分之三（向上取整）。可填name、wagePerHour、prices、x/y/endX/endY`,{type:'construction',operation:'propose',kind:'road',at,end,direction,wetFooting:true,...terms});
+   let length=0;
+   while(length<scanLimit){
+    const x=at.x+dx*length,y=at.y+dy*length;
+    if(x<0||y<0||x>=width||y>=height||tiles[y*width+x]!=='water')break;
+    length++;
    }
+   if(!length)continue;
+   if(length<=bridgeLimit){
+    const bridgeEnd={x:at.x+dx*(length-1),y:at.y+dy*(length-1)};
+    add('bridge.'+direction,`提议从眼前岸边架设${length}格桥连接另一岸，每格${bridgeDefinition.cost?.wood??0}木${bridgeDefinition.cost?.stone??0}石、${bridgeDefinition.minutes}分钟，仍须实际公共表决、供料与施工。可填name、wagePerHour、prices`,{type:'construction',operation:'propose',kind:'bridge',at,end:bridgeEnd,direction,...terms});
+   }
+   const pier=Math.min(3,length);
+   add('dock.'+direction,`提议在眼前水岸修建${pier}格码头平台，每格6木2石、90分钟，可供实际步行到水边及垂钓；公共用地与预算须另行表决。可填name、wagePerHour、prices`,{type:'construction',operation:'propose',kind:'dock',at,end:{x:at.x+dx*(pier-1),y:at.y+dy*(pier-1)},direction,...terms});
   }
   let offered=false;for(const dx of [-8,-4,2,6])for(const dy of [-8,-4,2,6]){if(offered)continue;const before=choices.length;add('cemetery',`提议扩建3×6格公共墓园，增加6处真实空墓位与通路，需6木12石、360分钟；不覆盖原墓，不自动安葬，须公共表决和分阶段施工。可填name、wagePerHour、prices、x/y`,{type:'construction',operation:'propose',kind:'cemetery',at:{x:r.at.x+dx,y:r.at.y+dy},...terms});if(choices.length>before)offered=true;}
   for(const asset of w.infrastructure?.assets.filter(s=>s.retiredAt===null&&s.condition<95&&distance(r.at,s.access)<=16)??[])add('repairInfrastructure.'+asset.id,`提出对${constructionNames[asset.kind]}的实际修护工程：现场状况${Math.floor(asset.condition)}/100，预算、供料、承包与各次上工仍须居民自行决定`,{type:'construction',operation:'repairInfrastructure',assetId:asset.id,...terms});
@@ -76,12 +98,25 @@ export function constructionOpportunities(w:World,r:Resident):FormalOpportunity[
   for(const direction of ['north','east','west'] as const)add(`expand.${b.id}.${direction}`,`向${{north:'后院',east:'东侧',west:'西侧'}[direction]}扩建${b.name}两格，保留原入口和住户，三阶段240分钟${['home','lodge'].includes(b.kind)?'，完工增加2床位':''}。${b.ownerId==='commons'?'公共工程须另经居民表决。':''}时薪6钱、木石每份2钱；${terms}`,
    {type:'construction',operation:'expand',buildingId:b.id,direction,...defaults});
  }
- // Public land must be in the actor's actual vicinity. These are proposals, never automatic permits.
- if(!r.inside&&r.residency==='resident'&&w.buildings.some(b=>b.ownerId==='commons'&&r.knownBuildings.includes(b.id)&&distance(r.at,b.door)<=12)){
+ // A marked garden parcel can be inspected on site. Other settlements use their known public building.
+ if(!r.inside&&r.residency==='resident'){
+  const areas=w.map.suzhouGarden?.publicAreas;
+  const nearCommons=!areas&&w.buildings.some(b=>b.ownerId==='commons'&&r.knownBuildings.includes(b.id)&&distance(r.at,b.door)<=12);
   for(const {kind,definition,name,def} of blueprints){
-   let offered=0;for(const dx of [-8,2])for(const dy of [-8,2]){if(offered)continue;const at={x:r.at.x+dx,y:r.at.y+dy};const before=choices.length;
+   const width=Number(def.data.width),height=Number(def.data.height);
+   const positions=areas?areas.flatMap(b=>{
+    if(width>b.width||height>b.height)return [];
+    // The actor inspects the proposed entrance in the same range used when signing the project.
+    const x=Math.max(b.x,Math.min(b.x+b.width-width,r.at.x-Math.floor(width/2)));
+    const y=Math.max(b.y,Math.min(b.y+b.height-height,r.at.y-height));
+    return [{x,y},{x:b.x,y:b.y},{x:b.x+b.width-width,y:b.y+b.height-height}];
+   }):nearCommons?[-8,2].flatMap(dx=>[-8,2].map(dy=>({x:r.at.x+dx,y:r.at.y+dy}))):[];
+   for(const at of positions){
+    if(distance(r.at,{x:at.x+Math.floor(width/2),y:at.y+height})>CONSTRUCTION_INSPECTION_RANGE)continue;
+    const before=choices.length;
     add(`public.${definition}`,`在眼前公共候选地(${at.x},${at.y})提议建${name}，须另经居民表决用地、负责人和预算。分三阶段需${def.cost?.wood}木${def.cost?.stone}石、${def.minutes}分钟；时薪6钱、木石每份2钱。可另填x/y；${terms}`,
-     {type:'construction',operation:'propose',kind,at,scope:'public',definition,name:kind===def.id.slice(9)?undefined:name,...defaults});if(choices.length>before)offered++;
+     {type:'construction',operation:'propose',kind,at,scope:'public',definition,name:kind===def.id.slice(9)?undefined:name,...defaults});
+    if(choices.length>before)break;
    }
   }
  }

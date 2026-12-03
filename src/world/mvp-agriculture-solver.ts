@@ -63,7 +63,13 @@ function growingPrefix(start: Amounts, rates: SoilRates, duration: bigint, facto
     if (left > 0n) { phase(1n, a.snow + snow); left--; }
     phase(left, snow);
   }
-  return { amounts: Object.fromEntries(keys.map(k => [k, a[k].toString()])) as unknown as Amounts, growth };
+  const out = Object.fromEntries(keys.map(k => [k, a[k].toString()])) as unknown as Amounts;
+  if (Object.prototype.hasOwnProperty.call(start, 'spiritWater')) {
+    const sw = BigInt(start.spiritWater!);
+    if (sw < 0n) throw Error('soil_invalid_solver_input');
+    out.spiritWater = sw.toString();
+  }
+  return { amounts: out, growth };
 }
 
 /** Exact full-ledger prefix. Growth units have denominator 8000*D. A crop

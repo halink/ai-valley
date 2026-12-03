@@ -1,11 +1,13 @@
+import {findResidentPath} from './bridge-knowledge.js';
 import {travellingFamily,familyPassenger} from '../shared/family-relocation.js';
-import type {Plan,Resident,World} from '../shared/types.js';import type {AgencyAction,PersonalRoutine} from '../shared/agency.js';import {focusNames,repeatsActiveGoal} from '../shared/agency.js';import {goods} from '../shared/items.js';import {ageYears,DAY} from './time.js';import {findPath} from './navigation.js';import {residentBed} from '../shared/rooms.js';import {passenger} from './medical-transport.js';import {emitEvent} from './events.js';import {educationConflict} from './education.js';
+import type {Plan,Resident,World} from '../shared/types.js';import type {AgencyAction,PersonalRoutine} from '../shared/agency.js';import {focusNames,repeatsActiveGoal} from '../shared/agency.js';import {goods} from '../shared/items.js';import {ageYears,DAY} from './time.js';
+import {employmentTermsOn} from '../shared/employment.js';import {residentBed} from '../shared/rooms.js';import {passenger} from './medical-transport.js';import {emitEvent} from './events.js';import {educationConflict} from './education.js';
 const integer=(v:unknown,min:number,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const capable=(w:World,r:Resident)=>r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress&&ageYears(r.bornAt,w.minute)>=6;
 export function initializeAgency(w:World){if(w.mode!=='formal')return;w.definitions['agency/rules@1']??={id:'agency/rules',version:1,kind:'action',dependencies:[],data:{maxDays:7,maxUses:14,minCooldown:60,scope:['eat-own-item','sleep-own-bed']}};}
 function available(w:World,r:Resident,a:PersonalRoutine['action']):string|null {
  if(a.type==='eat')return goods[a.item]?.food>0&&(r.inventory[a.item]??0)>=1?null:'原先选定的自有食物已经不足';
- const home=w.buildings.find(b=>b.id===r.homeId);return home&&home.condition>0&&home.residents.includes(r.id)&&residentBed(w,r,home)!==null&&findPath(w,r.at,home.door)!==null?null:'原先同意使用的本人床位或实际通路已不可用';
+ const home=w.buildings.find(b=>b.id===r.homeId);return home&&home.condition>0&&home.residents.includes(r.id)&&residentBed(w,r,home)!==null&&findResidentPath(w,r,r.at,home.door)!==null?null:'原先同意使用的本人床位或实际通路已不可用';
 }
 export function agencyReason(w:World,r:Resident,a:AgencyAction):string|null {
  const mvp=w.mode==='validation'&&w.id.startsWith('godot-mvp-')&&!!w.mvpDrinking;
@@ -38,11 +40,11 @@ export function completeAgency(w:World,r:Resident,a:AgencyAction):string|null {
 }
 function idle(r:Resident){return !r.plan&&!r.activity;}
 function freeWindow(w:World,r:Resident,p:PersonalRoutine){
- const home=w.buildings.find(b=>b.id===p.homeId),travel=home?findPath(w,r.at,home.door)?.length??0:0;
+ const home=w.buildings.find(b=>b.id===p.homeId),travel=home?findResidentPath(w,r,r.at,home.door)?.length??0:0;
  const start=w.minute,end=start+(p.action.type==='sleep'?p.action.minutes+travel+(home?home.width+home.height+16:0):5);
  if(educationConflict(w,r.id,start,end))return false;
  if(w.duties?.shifts.some(s=>s.workerId===r.id&&['booked','on-duty'].includes(s.status)&&start<s.end&&s.start<end))return false;
- for(const c of w.employment?.contracts??[])if(c.workerId===r.id&&c.status==='active')for(let day=Math.floor(start/DAY);day<=Math.floor(end/DAY);day++)if(day>=c.startDay&&day<c.endDay&&start<day*DAY+c.terms.startMinute+c.terms.durationMinutes&&day*DAY+c.terms.startMinute<end)return false;
+ for(const c of w.employment?.contracts??[])if(c.workerId===r.id&&c.status==='active')for(let day=Math.floor(start/DAY);day<=Math.floor(end/DAY);day++)if(day>=c.startDay&&day<c.endDay){const terms=employmentTermsOn(c,day);if(start<day*DAY+terms.startMinute+terms.durationMinutes&&day*DAY+terms.startMinute<end)return false;}
  return true;
 }
 function due(w:World,r:Resident,p:PersonalRoutine){return capable(w,r)&&!passenger(w,r.id)&&!travellingFamily(w,r.id)&&!familyPassenger(w,r.id)&&idle(r)&&p.status==='active'&&p.remaining>0&&w.minute<p.expiresAt&&w.minute-p.lastAt>=p.cooldown&&(p.action.type==='eat'?r.hunger>=p.threshold:r.energy<=p.threshold)&&freeWindow(w,r,p);}

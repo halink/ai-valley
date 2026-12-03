@@ -1,6 +1,7 @@
 import {prototypeFish} from '../shared/prototypes.js';
 import type {PrototypeAction,PrototypeAsset,PrototypeSpec,PrototypeTrial} from '../shared/prototypes.js';
-import type {ResidentDesign} from '../shared/designs.js';
+import {storedCount} from '../shared/storage-prototype.js';
+import {buildablePrototype,type BuildablePrototype,type ResidentDesign} from '../shared/designs.js';
 import type {Inventory,Resident,World} from '../shared/types.js';
 import {actionRoom} from '../shared/rooms.js';
 import {foodTransaction,initializeFood} from './food.js';
@@ -13,17 +14,32 @@ const has=(bag:Inventory,cost:Inventory)=>Object.entries(cost).every(([key,n])=>
 const asset=(w:World,id:string|undefined)=>w.designs?.prototypes?.find(p=>p.id===id);
 const trial=(w:World,id:string|undefined)=>w.designs?.trials?.find(t=>t.id===id);
 const activeTrial=(w:World,id:string)=>w.designs?.trials?.find(t=>t.prototypeId===id&&t.status==='working');
-export const prototypeValidated=(w:World,d:ResidentDesign)=>w.designs?.trials?.some(t=>t.designId===d.id&&t.actorId===d.authorId&&t.status==='succeeded')??false;
+export function prototypeValidated(w:World,d:ResidentDesign){
+ if(d.spec.kind==='storage')return w.designs?.prototypes?.some(p=>p.designId===d.id&&p.madeBy===d.authorId&&!!p.storage?.firstReturn)??false;
+ if(d.spec.kind==='irrigation')return w.designs?.irrigations?.some(t=>t.designId===d.id&&t.actorId===d.authorId)??false;
+ return w.designs?.trials?.some(t=>t.designId===d.id&&t.actorId===d.authorId&&t.status==='succeeded')??false;
+}
 export function prototypeActionReason(w:World,r:Resident,a:PrototypeAction,d:ResidentDesign):string|null {
- if(d.spec.kind!=='prototype'||!(d.authorId===r.id||d.learnedBy.includes(r.id)))return '本人尚未掌握此原型图纸';
+ if(!buildablePrototype(d.spec)||!(d.authorId===r.id||d.learnedBy.includes(r.id)))return '本人尚未掌握此原型图纸';
  const p=asset(w,a.prototypeId);
  if(a.operation==='assemble'){
+  if(d.spec.kind==='prototype'&&d.spec.mounting)return '双层架须以现有原架依原共屋表决安装';
   if(r.skills.building<1)return '试作须先掌握一级建造技能';
   if(a.prototypeId)return p&&p.designId===d.id&&p.ownerId===r.id&&p.status==='assembling'&&p.buildingId===a.buildingId?null:'原型不在此工位、已结束或不归本人';
   if(w.designs?.prototypes?.some(p=>p.ownerId===r.id&&p.status==='assembling'))return '先续做或放弃本人尚未完成的原型';
   return has(r.inventory,d.spec.materials)?null:'本人实际原型部件材料不足';
  }
- if(!p||p.ownerId!==r.id||p.designId!==d.id)return '本人没有这件原型';
+ if(!p||p.designId!==d.id)return '没有这张图纸对应的实物';
+ if(d.spec.kind==='storage'){
+  if(p.ownerId!==r.id||a.operation!=='abandonPrototype'||p.status==='discarded')return '只有原主人可以处置自己的储物箱';
+  return p.storage&&storedCount(p.storage.inventory)>0?'取出原存物后才能放弃空箱':null;
+ }
+ if(d.spec.kind==='irrigation')return p.ownerId===r.id&&a.operation==='abandonPrototype'&&p.status!=='discarded'?null:'引水器须由本人携至实际田边使用或由原主人处置';
+ const mounted=!!p.rackProjectId&&w.designs?.rackProjects?.some(c=>c.id===p.rackProjectId&&c.status==='installed'&&c.buildingId===a.buildingId&&c.designId===d.id);
+ if(p.rackProjectId&&!mounted)return '安装设备固定在原授权共屋';
+ if(!mounted&&p.ownerId!==r.id)return '本人没有这件原型';
+ if(w.designs?.rackProjects?.some(c=>c.prototypeId===p.id&&c.status==='working'))return '原架已经投入安装，须先完成或退还原架';
+ if(mounted&&a.operation==='abandonPrototype')return activeTrial(w,p.id)?.actorId===r.id?null:'只可放弃本人实际投入的试用批次；拆架须另行办理';
  // Relinquishing continuation neither enters the old site nor recovers or clears its material.
  if(a.operation==='abandonPrototype')return p.status==='discarded'?'该原型已经放弃':null;
  if(p.status!=='ready'||p.durability<=0)return '原型尚未完成或已经耗尽耐用';
@@ -31,9 +47,10 @@ export function prototypeActionReason(w:World,r:Resident,a:PrototypeAction,d:Res
  if(activeTrial(w,p.id))return '先续做或放弃已经投入鲜鱼的这次试用';
  return prototypeFish.includes(a.input as typeof prototypeFish[number])&&(r.inventory[a.input]??0)>=d.spec.batchSize?null:'缺少图纸所需数量的本人鲜鱼';
 }
-export function prototypeDuration(w:World,a:PrototypeAction,spec:PrototypeSpec):number {
+export function prototypeDuration(w:World,a:PrototypeAction,spec:BuildablePrototype):number {
  if(a.operation==='abandonPrototype')return 5;
- return Math.max(1,a.operation==='assemble'?spec.minutes-(asset(w,a.prototypeId)?.worked??0):spec.trialMinutes-(trial(w,a.trialId)?.worked??0));
+ if(a.operation==='assemble')return Math.max(1,spec.minutes-(asset(w,a.prototypeId)?.worked??0));
+ return spec.kind==='prototype'?Math.max(1,spec.trialMinutes-(trial(w,a.trialId)?.worked??0)):0;
 }
 function present(w:World,r:Resident,a:PrototypeAction):boolean {
  const b=w.buildings.find(b=>b.id===a.buildingId);if(!b||!same(r.at,b.door))return false;
@@ -58,7 +75,7 @@ function observePrototype(w:World,r:Resident,t:PrototypeTrial,eventId:string,
 export function workPrototype(w:World,r:Resident,a:PrototypeAction,d:ResidentDesign,minutes:number):string|null {
  const error=prototypeActionReason(w,r,a,d);if(error)return error;
  if(!present(w,r,a))return '本人尚未到达原型的实际工作位置';
- if(a.operation==='abandonPrototype'||d.spec.kind!=='prototype')return null;
+ if(a.operation==='abandonPrototype'||!buildablePrototype(d.spec))return null;
  const spec=d.spec,state=w.designs!;
  if(a.operation==='assemble'){
   let p=asset(w,a.prototypeId);
@@ -70,6 +87,7 @@ export function workPrototype(w:World,r:Resident,a:PrototypeAction,d:ResidentDes
   }
   const dt=Math.max(0,Math.min(minutes,w.minute-p.lastAt,spec.minutes-p.worked));p.worked+=dt;p.lastAt=w.minute;return null;
  }
+ if(spec.kind!=='prototype')return '储物箱须现场实际存入与取出后才算试用';
  const p=asset(w,a.prototypeId)!;
  let t=trial(w,a.trialId);
  if(!t){
@@ -85,7 +103,7 @@ export function workPrototype(w:World,r:Resident,a:PrototypeAction,d:ResidentDes
    const sourceLots=(w.food?.lots['person:'+r.id]?.[a.input]??[]).slice().sort((a,b)=>a.expiresAt-b.expiresAt).flatMap(l=>{const quantity=Math.min(left,l.quantity);left-=quantity;return quantity>0?[{...l,quantity}]:[];});
    if(left>1e-9)throw new Error('prototype_food_lots_missing');
    r.inventory[a.input]=(r.inventory[a.input]??0)-spec.batchSize;
-   t={id:`prototype-trial:${w.id}:${state.nextSerial++}`,prototypeId:p.id,designId:d.id,actorId:r.id,buildingId:a.buildingId,startedAt:w.minute,endedAt:null,
+   t={...(p.rackProjectId?{rackProjectId:p.rackProjectId}:{}),id:`prototype-trial:${w.id}:${state.nextSerial++}`,prototypeId:p.id,designId:d.id,actorId:r.id,buildingId:a.buildingId,startedAt:w.minute,endedAt:null,
     definition:spec.definition,input:{[a.input]:spec.batchSize},sourceLots,expiresAt:Math.min(...sourceLots.map(l=>l.expiresAt)),status:'working',worked:0,sunMinutes:0,rainMinutes:0,nightMinutes:0,lastAt:w.minute-minutes,output:{},durabilityBefore:p.durability,durabilityAfter:null,reason:null};
    (state.trials??=[]).push(t);a.trialId=t.id;
   });
@@ -115,16 +133,21 @@ function settleTrial(w:World,r:Resident,d:ResidentDesign,p:PrototypeAsset,t:Prot
  observePrototype(w,r,t,event.id,t.status,failureReason,[]);
 }
 export function completePrototype(w:World,r:Resident,a:PrototypeAction,d:ResidentDesign):string|null {
- const p=asset(w,a.prototypeId);if(!p||d.spec.kind!=='prototype')return '原型尚未真实投入制作';
+ const p=asset(w,a.prototypeId);if(!p||!buildablePrototype(d.spec))return '原型尚未真实投入制作';
  if(a.operation==='assemble'){
   if(p.worked<d.spec.minutes)return '实际试作工时尚不足';
   p.status='ready';p.completedAt=w.minute;
-  notice(w,r,d,`${r.name}经过${p.worked}分钟实际劳动，完成「${d.name}」原型并随身携带；其效果尚待实际试用。`);
+  if(d.spec.kind==='storage'){
+   p.storage={inventory:{}};
+   notice(w,r,d,`${r.name}经过${p.worked}分钟实际劳动，在原桌台造好「${d.name}」，可实际存${d.spec.capacity}份。箱中尚为空。`);
+  }else notice(w,r,d,`${r.name}经过${p.worked}分钟实际劳动，完成「${d.name}」原型并随身携带；其效果尚待实际试用。`);
  }else if(a.operation==='trial'){
+  if(d.spec.kind!=='prototype')return '在箱边亲自存取才算试用';
   const t=trial(w,a.trialId);if(!t||t.worked<d.spec.trialMinutes)return '实际试用工时尚不足';
   settleTrial(w,r,d,p,t);
  }else{
   const t=activeTrial(w,p.id);if(t)settleTrial(w,r,d,p,t,true);
+  if(p.rackProjectId)return null;
   p.status='discarded';
   notice(w,r,d,`${r.name}自行决定不再继续制作或试用「${d.name}」，保留原址部件、已用工时和试用记录，不清理旧址、不返还材料。`);
  }

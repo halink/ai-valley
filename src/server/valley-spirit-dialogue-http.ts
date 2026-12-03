@@ -1,7 +1,9 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
-import type {World} from '../shared/types.js';
+import type {Vec,World} from '../shared/types.js';
 import {supportsValleySpiritEffects} from '../world/valley-spirit-intervention.js';
+import {supportsFrontierSpirit,spiritGuardState} from '../shared/frontier-spirit.js';
+import {frontierSpiritTools} from '../world/frontier-spirit.js';
 import {createValleySpiritDialogue,type ValleySpiritDialogueOptions,type ValleySpiritReply} from './valley-spirit-dialogue.js';
 
 export type ValleySpiritDialogueAccess=Readonly<{accessToken?:string;requireToken?:true}>;
@@ -59,17 +61,24 @@ export function createValleySpiritDialogueHttp(readWorld:()=>World|undefined,acc
   const local=!requireToken&&localOwner(req);
   if(!local&&!tokenHash)return undefined;
   const world=readWorld();
-  const interventions=!!options.applyEffect&&!!world&&supportsValleySpiritEffects(world),guardian=interventions;
+  const frontier=!!options.applyEffect&&!!options.readEffect&&!!world&&supportsFrontierSpirit(world);
+  const guardian=frontier||!!options.applyEffect&&!!world&&supportsValleySpiritEffects(world),interventions=guardian;
   // The model snapshot has a bounded event tail; the last real guardian action
   // remains visible even if ordinary resident events have since pushed it out.
   let guardianLatest:string|undefined;
+  const guardianHistory:Array<{eventId:string;atMinute:number;text:string;at:Vec;targetId?:string}>=[];
   // Availability is public to let the owner authenticate; historical private
   // details beyond the ordinary public snapshot are not a capability marker.
-  if(guardian&&authorized(req)&&world?.valleySpiritGuard)for(let i=world.events.length-1;i>=0;i--){
-   const event=world.events[i];if(event.valleySpiritEffect?.origin==='guardian'){guardianLatest=event.text;break;}
+  if(guardian&&authorized(req)&&world&&spiritGuardState(world))for(let i=world.events.length-1;i>=0&&guardianHistory.length<5;i--){
+   const event=world.events[i],fact=event.valleySpiritEffect??event.frontierSpiritEffect;
+   if(fact?.origin==='guardian'){
+    const targetId='targetId'in fact.effect?fact.effect.targetId:undefined;
+    guardianHistory.push({eventId:event.id,atMinute:event.at,text:event.text,at:{x:event.place.x,y:event.place.y},...(targetId?{targetId}:{})});
+   }
   }
+  guardianLatest=guardianHistory[0]?.text;
   return {available:true as const,requiresToken:!local,model:!!options.complete,interventions,
-   guardian,...(guardianLatest?{guardianLatest}:{})};
+   guardian,...(frontier?{supportedEffects:frontierSpiritTools}:{}),...(guardianLatest?{guardianLatest}:{}),...(guardianHistory.length?{guardianHistory}:{})};
  }
  function handle(req:IncomingMessage,res:ServerResponse):boolean {
   if(req.url!==PATH)return false;

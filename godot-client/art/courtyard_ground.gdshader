@@ -7,7 +7,9 @@ uniform sampler2D terrain_wash : filter_linear, repeat_disable;
 uniform vec2 map_size = vec2(32.0, 24.0);
 uniform bool hamlet = false;
 uniform bool long_valley = false;
+uniform bool suzhou_garden = false;
 uniform vec4 garden_bounds = vec4(0.0);
+uniform float water_phase = 0.0;
 varying vec2 ground;
 
 void vertex() {
@@ -59,16 +61,17 @@ vec3 hamlet_paint(vec3 grass, float wash, float fine) {
 		dust = mix(pigment_base, vec3(.62, .52, .36) + wash * .17 + fine * .065, .87);
 	}
 	pigment_base = mix(pigment_base, mix(dust, flags, smoothstep(.38, .74, stain.g)), trail);
-	float wash_band = pigment(ground * vec2(.56, .20));
-	float ripple = pow(max(sin(ground.x * 8.0 + ground.y * .69 + wash_band * 3.8), 0.0), 18.0);
+	float wash_band = pigment(ground * vec2(.56, .20) - vec2(0.0, water_phase * .16));
+	float ripple = pow(max(sin(ground.x * 8.0 + ground.y * .69 - water_phase * 1.1 + wash_band * 3.8), 0.0), 18.0);
 	vec3 stream = mix(vec3(.43, .60, .51), vec3(.16, .39, .45), smoothstep(.38, 1.0, stain.b));
 	stream += (wash_band - .5) * .14 + ripple * smoothstep(.44, .75, wash_band) * .10;
 	if (long_valley) {
-		float flow = pigment(ground * vec2(.83, .14));
-		float broken = pigment(ground * vec2(1.4, .49));
-		float strokes = pow(max(sin(ground.x * 9.6 + flow * 7.1), 0.0), 9.0);
+		float flow = pigment(ground * vec2(.83, .14) - vec2(0.0, water_phase * .20));
+		float broken = pigment(ground * vec2(1.4, .49) - vec2(0.0, water_phase * .28));
+		float strokes = pow(max(sin(ground.x * 9.6 - water_phase * .85 + flow * 7.1), 0.0), 9.0);
+		float glint = smoothstep(.58, .92, sin(ground.y * 1.35 - water_phase * 1.05 + flow * 4.0) * .5 + .5) * .035;
 		stream = mix(vec3(.51, .62, .50), vec3(.24, .40, .40), smoothstep(.34, .98, stain.b));
-		stream += (flow - .5) * .16 + strokes * smoothstep(.44, .76, broken) * .11;
+		stream += (flow - .5) * .16 + strokes * smoothstep(.44, .76, broken) * .11 + glint * smoothstep(.40, .85, stain.b);
 	}
 	return mix(pigment_base, stream, smoothstep(.33, .68, stain.b));
 }
@@ -106,21 +109,32 @@ void fragment() {
 		}
 	}
 	vec3 paint = grass;
+	if (suzhou_garden) {
+		grass = mix(grass, mix(vec3(.32,.43,.31), vec3(.56,.60,.41), pigment(ground * .27)), .58) + wash * .055;
+		paint = grass;
+	}
 	if (hamlet && kind != 3.0 && kind != 7.0 && (kind != 6.0 || long_valley)) {
 		paint = hamlet_paint(grass, wash, fine);
 	} else if (kind == 1.0 || kind == 5.0) {
 		float edge = exposed_edge(cell, coordinate, kind);
 		float soft_edge = smoothstep(0.02, 0.23, edge + wash * 0.21 + fine * 0.07);
 		vec3 dust = vec3(0.66, 0.54, 0.40) + wash * 0.13 + fine * 0.035;
+		if (suzhou_garden) {
+			vec2 flags = ground * vec2(1.55, 2.1);
+			flags.x += step(.5, fract(floor(flags.y) * .5)) * .5;
+			vec2 seam = min(fract(flags), 1.0 - fract(flags));
+			float stone = smoothstep(.025,.11,min(seam.x,seam.y) + wash*.042);
+			dust = mix(vec3(.40,.43,.40), vec3(.58,.59,.54), stone) + wash*.085 + fine*.035;
+		}
 		paint = mix(grass, dust, soft_edge);
 	} else if (kind == 2.0) {
 		float edge = exposed_edge(cell, coordinate, kind);
 		float shallows = smoothstep(0.05, 0.69, edge + wash * 0.27);
 		paint = mix(vec3(0.40, 0.54, 0.49), vec3(0.26, 0.43, 0.46), shallows);
 		paint += wash * 0.075;
-		float bend = pigment(ground * vec2(0.46, 0.28));
-		float ripple = pow(max(sin(ground.x * 10.0 + bend * 6.0), 0.0), 12.0);
-		paint += ripple * smoothstep(0.36, 0.78, pigment(ground * vec2(1.0, 0.37))) * 0.10;
+		float bend = pigment(ground * vec2(0.46, 0.28) - vec2(0.0, water_phase * .16));
+		float ripple = pow(max(sin(ground.x * 10.0 - water_phase * 1.05 + bend * 6.0), 0.0), 12.0);
+		paint += ripple * smoothstep(0.36, 0.78, pigment(ground * vec2(1.0, 0.37) - vec2(0.0, water_phase * .22))) * 0.10;
 	} else if (kind == 7.0) {
 		float edge = exposed_edge(cell, coordinate, kind);
 		vec3 shale = vec3(0.47, 0.46, 0.37) + wash * 0.19 + fine * 0.075;
@@ -130,6 +144,21 @@ void fragment() {
 		if (kind == 4.0) { earth = vec3(0.63, 0.58, 0.45); }
 		if (kind == 6.0) { earth = vec3(0.46, 0.34, 0.26); }
 		paint = earth + wash * 0.12 + fine * 0.035;
+	}
+	if (suzhou_garden && (kind == 0.0 || kind == 2.0 || kind == 4.0 || kind == 6.0)) {
+		// Read the same water and sand cells through a filtered colour wash.
+		// Softening the shoreline stays inside the margins of the grid cells.
+		vec2 jitter = vec2(pigment(ground*.8),pigment(ground.yx*.91))-.5;
+		vec4 banks = texture(terrain_wash, (ground+jitter*.36)/map_size);
+		vec3 silt = vec3(.50,.51,.43) + wash*.095 + fine*.034;
+		vec3 bank = mix(grass, silt, smoothstep(.16,.81,banks.a));
+		float pond = smoothstep(.29,.74,banks.b);
+		float reflections = pigment(ground*vec2(.34,.14)-vec2(0.0,water_phase*.033));
+		float wave = sin(ground.y*7.5 + ground.x*.8 + reflections*13.0 - water_phase*.44);
+		float glint = smoothstep(.81,.98,wave) * smoothstep(.63,.88,pigment(ground * vec2(1.3,1.9)));
+		vec3 jade = mix(vec3(.44,.53,.46), vec3(.335,.443,.404), smoothstep(.28,.85,banks.b));
+		jade += (reflections-.5)*.060 + glint*.042;
+		if (kind != 6.0 || banks.b > .25) { paint = mix(bank, jade, pond); }
 	}
 	ALBEDO = clamp(paint, vec3(0.0), vec3(1.0));
 	ROUGHNESS = 1.0;

@@ -72,9 +72,10 @@ export function applyAdultFamilyJourneyDecision(w:World,r:Resident,revision:numb
  return result;
 }
 /** Advance each pair once, using a shared distance and the slower current mobility. */
-export function advanceAdultFamilyJourneys(w:World,enter:(id:string)=>void):Set<string> {
+export function advanceAdultFamilyJourneys(w:World,enter:(id:string)=>void,rescues=new Set<string>()):Set<string> {
  const handled=new Set<string>();
  for(const c of w.migration?.contacts??[]){
+  if(rescues.has(c.id))continue;
   const r=person(w,c.id),j=c.journey?.staged;if(!r||!j?.family||handled.has(r.id))continue;
   const other=companion(w,r,j),members=[{r,j},...(other?[other]:[])];for(const p of members)handled.add(p.r.id);
   for(const member of members){

@@ -9,5 +9,7 @@ export function retainedOutdoorSites(w:World):Vec[]{
  }
  for(const tool of w.industry?.tools??[])if(tool.location&&!tool.location.inside&&!tool.location.regional)places.push(tool.location.at);
  for(const project of w.construction?.projects??[])if(project.claims.some(l=>l.quantity>0))places.push(project.door);
+ for(const c of w.economy?.consignments??[])if(c.status==='held'&&w.economy?.listings.some(l=>l.id===c.listingId&&l.quantity>0))places.push(c.site);
+ for(const c of w.economy?.marketCargo??[])if(c.goods>0&&['atDock','unloaded'].includes(c.status))places.push(c.at);
  return places;
 }

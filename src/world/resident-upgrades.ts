@@ -5,7 +5,7 @@ import {landConstructionError,landOverlap} from '../shared/land-rights.js';
 import {activeDefinitionError} from './content-schema.js';
 import {registerDefinition} from './content.js';
 import {firstReceipt} from './receipts.js';
-import {ageYears,DAY} from './time.js';
+import {ageYears,knownAgeYears,DAY} from './time.js';
 import {distance,same} from './navigation.js';
 import {emitEvent,emitLedgerEvent} from './events.js';
 import {educationConflict} from './education.js';
@@ -14,6 +14,7 @@ import {estateStock} from './estate-custody.js';
 
 const canonical=(v:unknown):string=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>JSON.stringify(k)+':'+canonical(x)).join(',')+'}':JSON.stringify(v);
 const capable=(w:World,r:Resident|undefined)=>!!r&&r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress&&ageYears(r.bornAt,w.minute)>=18;
+const canReview=(w:World,r:Resident|undefined)=>!!r&&r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress&&(knownAgeYears(r.bornAt,w.minute)??0)>=6;
 const active=(m:BuildingUpgrade)=>m.status==='offered'||m.status==='accepted';
 const nonempty=(bag:Inventory)=>Object.values(bag).some(n=>n!>0);
 const has=(bag:Inventory,cost:Inventory)=>Object.entries(cost).every(([i,n])=>(bag[i as Item]??0)>=n!);
@@ -27,16 +28,25 @@ function rights(w:World,b:Building){
  const partyMap=new Map<string,string[]>();
  const include=(id:string,role:string)=>partyMap.set(id,[...(partyMap.get(id)??[]),role]);
  include(b.ownerId,'产权人');
- const occupants=[...new Set([...b.residents,...w.residents.filter(r=>r.homeId===b.id).map(r=>r.id)])].sort();
- occupants.forEach(id=>include(id,'住户'));
- const lease=currentPremisesLease(w,b.id);if(lease)include(lease.tenantId,'承租人');
+ const occupants=[...new Set([...b.residents,...w.residents.filter(r=>r.status==='alive'&&r.homeId===b.id).map(r=>r.id)])].sort();
+ const children:Record<string,string[]>={};let missingGuardian=false;
+ const occupant=(id:string,role:string)=>{
+  const r=w.residents.find(p=>p.id===id),age=knownAgeYears(r?.bornAt,w.minute);
+  if(!r||age===null||age>=6)include(id,role);
+  if(!r||age===null||age>=18)return;
+  const guardians=r.guardianIds.filter(g=>w.residents.some(p=>p.id===g&&p.status==='alive')).sort();
+  children[id]=guardians;if(!guardians.length||guardians.some(g=>!capable(w,w.residents.find(p=>p.id===g))))missingGuardian=true;
+  for(const g of guardians)include(g,'住户监护人');
+ };
+ occupants.forEach(id=>occupant(id,'住户'));
+ const lease=currentPremisesLease(w,b.id);if(lease){include(lease.tenantId,'承租人');for(const m of lease.sharedHome?.members??[])if(m.personId!==lease.tenantId&&m.leftAt===undefined)occupant(m.personId,'合租住客');}
  const businesses=(w.economy?.businesses??[]).filter(s=>s.buildingId===b.id).map(s=>{if(s.closedAt===null||nonempty(s.inventory))include(s.ownerId,'经营者或原址库存所有人');return {id:s.id,ownerId:s.ownerId,buildingId:s.buildingId,closedAt:s.closedAt};}).sort((a,b)=>a.id.localeCompare(b.id));
  const contracts=(w.employment?.contracts??[]).filter(c=>c.buildingId===b.id&&(c.status==='active'||c.batch!==null)).map(c=>{include(c.employerId,'雇主');include(c.workerId,'员工');return {id:c.id,businessId:c.businessId,employerId:c.employerId,workerId:c.workerId,buildingId:c.buildingId,terms:c.terms,acceptedAt:c.acceptedAt,recipe:c.recipe,startDay:c.startDay,endDay:c.endDay,account:c.account,recipeDefinition:c.recipeDefinition,status:c.status};}).sort((a,b)=>a.id.localeCompare(b.id));
  const stations=(w.industry?.stations??[]).filter(s=>s.buildingId===b.id).map(s=>({id:s.id,kind:s.kind,definition:s.definition,installedCost:s.installedCost,installedAt:s.installedAt})).sort((a,b)=>a.id.localeCompare(b.id));
  for(const batch of w.industry?.batches??[])if(batch.buildingId===b.id&&batch.status==='working')include(batch.ownerId,'未完批次所有人');
  const parties=[...partyMap].sort(([a],[b])=>a.localeCompare(b)).map(([residentId,roles])=>({residentId,roles:[...new Set(roles)].sort(),reviewedAt:null,acceptedAt:null}));
- const snapshot=canonical({building:{id:b.id,ownerId:b.ownerId,definition:b.definition,kind:b.kind,at:b.at,door:b.door,width:b.width,height:b.height,capacity:b.capacity,residents:occupants,extensions:b.extensions,conversions:b.conversions},lease:lease?{id:lease.id,ownerId:lease.ownerId,tenantId:lease.tenantId,terms:lease.terms,acceptedAt:lease.acceptedAt,endsAt:lease.endsAt}:null,businesses,contracts,stations,land:(w.landRights?.applications??[]).filter(a=>a.registeredAt!==null&&landOverlap(a,b)).map(a=>({id:a.id,status:a.status,applicantId:a.applicantId,expiresAt:a.expiresAt,definition:a.definition}))});
- return {parties,snapshot};
+ const snapshot=canonical({building:{id:b.id,ownerId:b.ownerId,definition:b.definition,kind:b.kind,at:b.at,door:b.door,width:b.width,height:b.height,capacity:b.capacity,residents:occupants,extensions:b.extensions,conversions:b.conversions},lease:lease?{id:lease.id,ownerId:lease.ownerId,tenantId:lease.tenantId,...(lease.sharedHome?{sharedHome:lease.sharedHome}:{}),terms:lease.terms,acceptedAt:lease.acceptedAt,endsAt:lease.endsAt}:null,businesses,contracts,stations,land:(w.landRights?.applications??[]).filter(a=>a.registeredAt!==null&&landOverlap(a,b)).map(a=>({id:a.id,status:a.status,applicantId:a.applicantId,expiresAt:a.expiresAt,definition:a.definition}))});
+ return {parties,snapshot:Object.keys(children).length?canonical([snapshot,children]):snapshot,missingGuardian};
 }
 function siteReason(w:World,b:Building):string|null {
  if(!['home','workshop','store'].includes(b.kind)||b.ownerId==='commons'||b.condition<=0)return '首版只支持完好的私人住宅、工坊或店面屋面，不改变用途、容量、屋况或内部设备';
@@ -53,8 +63,8 @@ function siteReason(w:World,b:Building):string|null {
  if(w.familyRelocation?.agreements.some(c=>!['completed','cancelled','expired'].includes(c.status)&&(c.buildingId===b.id||c.members.some(m=>m.previousHomeId===b.id)))||w.commons?.stays.some(s=>s.buildingId===b.id&&s.endedAt===null&&s.expiresAt>w.minute))return '原址仍有家庭迁居或临时床位承诺';
  if(w.culture?.events.some(e=>e.buildingId===b.id&&['planned','held'].includes(e.status)))return '原址仍有文化活动约定';
  if(w.industry?.stations.some(s=>s.buildingId===b.id&&(s.removalWorked??0)>0)||w.industry?.removals?.some(p=>p.buildingId===b.id&&p.status==='active'))return '原址设备仍在拆卸';
- const parties=rights(w,b).parties;
- if(parties.some(p=>!capable(w,w.residents.find(r=>r.id===p.residentId))))return '每位受影响权利人都须能独立答复；未成年、失能或权利人缺失的场所暂不支持';
+ const {parties,missingGuardian}=rights(w,b);
+ if(missingGuardian||parties.some(p=>{const r=w.residents.find(r=>r.id===p.residentId);return p.roles.every(role=>role==='住户'||role==='合租住客')?!canReview(w,r):!capable(w,r);} ))return '原住户、具备表达能力的孩子及其在册监护人须分别能够到场审阅';
  return null;
 }
 function currentReason(w:World,m:BuildingUpgrade,b:Building):string|null {
@@ -62,14 +72,15 @@ function currentReason(w:World,m:BuildingUpgrade,b:Building):string|null {
  if(!active(m)||w.minute>=m.expiresAt)return '这次有限屋面提议已结束或到期';
  const reason=siteReason(w,b);if(reason)return reason;
  const now=rights(w,b);
- if(now.parties.some(person=>!p.parties.some(signed=>signed.residentId===person.residentId))||p.parties.some(person=>!capable(w,w.residents.find(r=>r.id===person.residentId))))return '出现尚未同意的新当事人或原当事人已无法独立答复';
+ if(now.parties.some(person=>!p.parties.some(signed=>signed.residentId===person.residentId))||p.parties.some(person=>!canReview(w,w.residents.find(r=>r.id===person.residentId))))return '出现尚未同意的新当事人或原当事人已无法独立答复';
  if(now.snapshot!==p.rights)return '原产权、住户、租约、工位或聘约已变化，旧同意不能沿用';
  if(canonical([w.definitions[m.from],w.definitions[m.to]])!==p.definitions)return '已确认的原建筑或兼容版本已经变化';
  if(!capable(w,w.residents.find(r=>r.id===p.proposerId)))return '提议人当前无法继续履约';
  return null;
 }
 export function residentUpgradeReason(w:World,r:Resident,a:BuildingMigrationAction):string|null {
- if(w.mode!=='formal'||!capable(w,r))return '本人当前无法独立处理屋面提议';
+ const review=['review','accept','decline','revoke'].includes(a.operation);
+ if(w.mode!=='formal'||!(review?canReview(w,r):capable(w,r)))return '本人当前无法独立处理这项屋面决定';
  if(a.operation==='propose'){
   const b=w.buildings.find(b=>b.id===a.buildingId);if(!b||!local(r,b))return '须在已知原建筑附近实地提出具体方案';
   if(b.ownerId!==r.id&&currentPremisesLease(w,b.id)?.tenantId!==r.id)return '只有原产权人或当前承租经营者可以提出';
@@ -106,7 +117,8 @@ export function residentUpgradeTarget(w:World,r:Resident,a:BuildingMigrationActi
 }
 function stop(w:World,m:BuildingUpgrade,reason:string,status:BuildingUpgrade['status']='cancelled'){
  m.status=status;m.residentProposal!.reason=reason;
- const b=w.buildings.find(b=>b.id===m.buildingId);emitLedgerEvent(w,{kind:'construction',actors:[m.residentProposal!.proposerId],place:m.residentProposal!.stockAt,text:`屋面提议停止：${reason}。原建筑和契约不变，已投入材料及劳动不退回，未用材料留在原址。`});
+ const event=emitLedgerEvent(w,{kind:'construction',actors:[m.residentProposal!.proposerId],place:m.residentProposal!.stockAt,text:`屋面提议停止：${reason}。原建筑和契约不变，已投入材料及劳动不退回，未用材料留在原址。`});
+ (m.residentProposal!.eventIds??=[]).push(event.id);
 }
 export function completeResidentUpgrade(w:World,r:Resident,a:BuildingMigrationAction):string|null {
  if(a.operation==='work')return null;
@@ -133,7 +145,8 @@ export function completeResidentUpgrade(w:World,r:Resident,a:BuildingMigrationAc
  }
  w.processed.push(receipt+':'+canonical(a));r.revision++;w.revision++;
  const label={propose:'提出有限屋面改版，尚无任何人的同意或材料投入',review:'亲自读到屋面方案及原住户、租约、岗位不变的条款',accept:'独立同意这份屋面方案，可在完成前撤回',begin:'在各方同意后预留自己的真实材料，尚须本人逐步劳动',decline:'拒绝方案',revoke:'撤回自己的同意',cancel:'撤销方案',collect:'亲自取回原址未用材料',work:'实际劳动'};
- emitEvent(w,{kind:'construction',actors:[r.id],place:{...r.at},roomId:null,text:`${r.name}${label[a.operation]}。不改变建筑身份、屋况、占地、容量、库存或原服务；无工资及额外收益承诺。`});
+ const event=emitEvent(w,{kind:'construction',actors:[r.id],place:{...r.at},roomId:null,text:`${r.name}${label[a.operation]}。不改变建筑身份、屋况、占地、容量、库存或原服务；无工资及额外收益承诺。`});
+ (m!.residentProposal!.eventIds??=[]).push(event.id);
  return null;
 }
 export function workResidentUpgrade(w:World,r:Resident,a:BuildingMigrationAction,dt:number):string|null {
@@ -147,7 +160,7 @@ export function workResidentUpgrade(w:World,r:Resident,a:BuildingMigrationAction
  for(const [i,n]of Object.entries(m.charge)){const item=i as Item,used=Math.floor(n!*worked/m.minutes),delta=used-(p.consumed[item]??0);if((m.stock[item]??0)<delta)return '预留材料不足，不能继续劳动';}
  for(const [i,n]of Object.entries(m.charge)){const item=i as Item,used=Math.floor(n!*worked/m.minutes),delta=used-(p.consumed[item]??0);m.stock[item]=(m.stock[item]??0)-delta;p.consumed[item]=used;}
  m.lastAt=w.minute;m.worked=worked;
- if(worked+1e-8>=m.minutes){m.worked=m.minutes;m.status='completed';m.completedAt=w.minute;b.definition=m.to;r.activity.remaining=0;emitEvent(w,{kind:'construction',actors:[r.id],place:{...b.door},roomId:null,text:`${r.name}完成原址屋面改版，实际投入${m.charge.wood??0}木、${m.charge.stone??0}石及${m.minutes}分钟劳动。原住户、内室、工位、钱货、未完批次与聘约保持原状；不增加容量或恢复屋况。`});}
+ if(worked+1e-8>=m.minutes){m.worked=m.minutes;m.status='completed';m.completedAt=w.minute;b.definition=m.to;r.activity.remaining=0;const event=emitEvent(w,{kind:'construction',actors:[r.id],place:{...b.door},roomId:null,text:`${r.name}完成原址屋面改版，实际投入${m.charge.wood??0}木、${m.charge.stone??0}石及${m.minutes}分钟劳动。原住户、内室、工位、钱货、未完批次与聘约保持原状；不增加容量或恢复屋况。`});(p.eventIds??=[]).push(event.id);}
  return null;
 }
 export function advanceResidentUpgrades(w:World){
@@ -157,7 +170,7 @@ export function advanceResidentUpgrades(w:World){
  }
 }
 export function residentUpgradeOpportunities(w:World,r:Resident):FormalOpportunity[]{
- if(!capable(w,r)||w.mode!=='formal')return [];
+ if(!canReview(w,r)||w.mode!=='formal')return [];
  const rows:FormalOpportunity[]=[];
  const addChoice=(id:string,label:string,action:BuildingMigrationAction)=>{if(!residentUpgradeReason(w,r,action))rows.push({id:'buildingMigration.'+id,label,action});};
  const sites=w.buildings.filter(b=>local(r,b)&&(b.ownerId===r.id||currentPremisesLease(w,b.id)?.tenantId===r.id));

@@ -1,3 +1,5 @@
+import {worldClimateAtUs} from './valley-spirit-weather.js';
+import {fieldCultivar} from './frontier-seasons.js';
 import type {CropObservation} from '../shared/crop-observation.js';
 import type {Plot,Resident,World} from '../shared/types.js';
 import {canObserveOutdoors,validPoint,clearSight} from './outdoor-observation.js';
@@ -17,8 +19,12 @@ export function cropObservation(w:World,p:Plot):CropObservation {
   if(!p.crop?.mvpCrop)observation.legacyRainDay=w.weather==='rain';
   observation.rainingNow=['rain','mixed'].includes(w.mvpClimate.current.condition);
  }
+ if(w.frontierSeasons){
+  if(!fieldCultivar(p.crop?.definition))observation.legacyRainDay=w.weather==='rain';
+  observation.rainingNow=['rain','mixed'].includes(worldClimateAtUs(w,w.frontierSeasons.lastUs).condition);
+ }
  if(!p.crop)return observation;
- if(p.crop.mvpCrop){const d=w.definitions[p.crop.definition];observation.growthSystem='climate';observation.stage=p.crop.growth>=Number(d?.data.growthDays)?'mature':'growing';return observation;}
+ if(p.crop.mvpCrop||fieldCultivar(p.crop.definition)){const d=w.definitions[p.crop.definition];observation.growthSystem='climate';observation.stage=p.crop.growth>=Number(d?.data.growthDays)?'mature':'growing';return observation;}
  const d=w.definitions[p.crop.definition],days=Number(d?.data.growthDays),seasons=d?.data.seasons;
  observation.stage=Number.isFinite(days)&&days>0&&Number.isFinite(p.crop.growth)?p.crop.growth>=days?'mature':'growing':'unknown';
  observation.wateredToday=p.crop.wateredDay===Math.floor(w.minute/DAY);

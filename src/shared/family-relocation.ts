@@ -20,7 +20,7 @@ export interface RelocationMember {
 }
 /** Signed terms never change. A changed household, destination or guardian needs a new proposal. */
 export interface FamilyRelocation {
- id:string;definition:'family/relocation@1';proposerId:string;buildingId:string;ownerId:string;
+ id:string;visitHall?:true;definition:'family/relocation@1';proposerId:string;buildingId:string;ownerId:string;
  assembly:Vec;destination:Vec;departAfter:number;departBefore:number;expiresAt:number;
  members:RelocationMember[];requiredSignerIds:string[];
  revocations?:Array<{personId:string;at:number;eventId:string}>;
@@ -33,7 +33,7 @@ export interface FamilyRelocation {
 export interface FamilyRelocationState {version:1;nextSerial:number;agreements:FamilyRelocation[];}
 export function activeRelocation(c:FamilyRelocation,w:World){return ['accepted','travelling','paused','arrived'].includes(c.status)&&c.expiresAt>w.minute;}
 export function relocationBedClaims(w:World,buildingId:string){
- return (w.familyRelocation?.agreements??[]).filter(c=>c.buildingId===buildingId&&activeRelocation(c,w)&&!c.revocations?.some(s=>s.personId===c.ownerId)).flatMap(c=>c.members.filter(m=>m.arrivedAt===null).map(m=>({bed:m.bed,personId:m.personId})));
+ return (w.familyRelocation?.agreements??[]).filter(c=>c.buildingId===buildingId&&activeRelocation(c,w)&&!c.revocations?.some(s=>s.personId===c.ownerId)).flatMap(c=>c.members.filter(m=>m.arrivedAt===null&&m.bed>=0).map(m=>({bed:m.bed,personId:m.personId})));
 }
 export function travellingFamily(w:World,personId:string){return w.familyRelocation?.agreements.find(c=>c.status==='travelling'&&c.members.some(m=>m.personId===personId&&m.arrivedAt===null));}
 

@@ -1,3 +1,6 @@
+import {expireWildTracks,noteWildStep} from './wild-tracks.js';
+import {damageFrontierCrop} from './frontier-seasons.js';
+import {reviewSeasonalMigration,stepRegionalMigration,regionalFood} from './regional-wildlife.js';
 import {initializeWildlifePopulation,recordWildlifeExit,reviewWildlifePopulation,safeWildlifeBank} from './wildlife-population.js';
 import {disasterContains} from '../shared/frontier-hazards.js';
 import {fishNames} from '../shared/fishing-rules.js';
@@ -246,6 +249,14 @@ function seekDeerBerries(w:World,beast:WildBeast,targetId?:string):boolean {
 
 function forage(w:World,state:FrontierHazardState,beast:WildBeast):boolean {
  if(beast.hunger<38)return false;
+ const migrated=beast.regionalHome;
+ if(migrated&&w.frontierSeasons&&beast.species!=='duck'&&regionalFood(w,migrated)>=1){
+  const source=w.resources.find(r=>r.id===migrated.foodId)!;
+  if(reach(w,beast.at,source.at,1)){
+   source.amount--;source.lastHarvest=w.minute;feed(beast,19);activity(beast,'forage','在迁入栖地吃下实际灌木果实',source.at,source.id);return true;
+  }
+  if(distance(beast.at,source.at)<=16&&moveToward(w,beast,source.at,20)){activity(beast,'forage','寻找迁入栖地的实际食源',source.at,source.id);return true;}
+ }
  const patch=isPredator(beast)?predatorFoodPatch(w,beast):foodPatch(state,beast);
  // Keep a still-valid land-food journey until contact instead of switching back at every tile.
  const continuingSeeds=beast.species==='duck'&&patch&&patch.amount>=1&&beast.activity?.kind==='forage'&&beast.activity.targetId===patch.id;
@@ -258,7 +269,7 @@ function forage(w:World,state:FrontierHazardState,beast:WildBeast):boolean {
     text:`一只野鸭吃到一份可触及的${fishNames[caught]}，水域同种鱼群实际减少。`});
    return true;
   }
-  const shore=state.shore;
+  const shore=migrated?.at??state.shore;
   if(shore&&availableWildFishAt(w,shore)&&moveToward(w,beast,shore,20)){
    activity(beast,'forage','寻找河岸可以触及的鱼群',shore);return true;
   }
@@ -269,7 +280,7 @@ function forage(w:World,state:FrontierHazardState,beast:WildBeast):boolean {
   if(beast.hunger>=68){
    const crop=w.plots.find(plot=>plot.crop&&plot.crop.growth>=.5&&reach(w,beast.at,plot.at,1));
    if(crop?.crop){
-    crop.crop.growth=Math.max(0,crop.crop.growth-.5);feed(beast,19);activity(beast,'forage','饥饿，啃食附近田地的作物',crop.at,crop.id);
+    damageFrontierCrop(crop,5);feed(beast,19);activity(beast,'forage','饥饿，啃食附近田地的作物',crop.at,crop.id);
     emitEvent(w,{kind:'hazard',actors:[],animalIds:[beast.id],place:{...crop.at},text:`一只${beastNames[beast.species]}啃食了田里的作物，作物长势减退。`});
     return true;
    }
@@ -293,7 +304,8 @@ function seekWater(w:World,state:FrontierHazardState,beast:WildBeast):boolean {
  if((beast.thirst??0)<56)return false;
  const danger=(at:Vec)=>state.disasters.some(d=>d.phase==='active'&&disasterContains(d,at));
  const springs=w.resources.filter(r=>r.kind==='spring'&&r.floodDamage?.clearedAt!==null&&r.amount>=1&&distance(beast.at,r.at)<=70&&!danger(r.at));
- const nearBank=state.shore&&distance(beast.at,state.shore)<=65&&safeWildlifeBank(w,state.shore)?state.shore:null;
+ const bank=(beast.regionalHome&&!beast.regionalHome.springId?beast.regionalHome.waterAt:null)??state.shore;
+ const nearBank=bank&&distance(beast.at,bank)<=65&&safeWildlifeBank(w,bank)?bank:null;
  const sources=[...springs.map(spring=>({at:spring.at,spring})),...(nearBank?[{at:nearBank,spring:undefined}]:[])]
   .sort((a,b)=>distance(beast.at,a.at)-distance(beast.at,b.at));
  for(const source of sources){
@@ -394,6 +406,7 @@ function stepWildBeast(w:World,state:FrontierHazardState,beast:WildBeast,minutes
   if(threat){evade(w,beast,threat.at,predator?'察觉到近处的捕食者':'远离靠近的居民',threat.id);beast.nextMoveAt=now+3;return;}
  }
  if(seekWater(w,state,beast))return;
+ if(beast.regionalJourney&&stepRegionalMigration(w,beast))return;
  if((isPredator(beast)||beast.motherId)&&now-beast.bornAt<7*DAY){
   const mother=state.beasts.find(b=>b.id===beast.motherId&&b.species===beast.species&&b.sex==='female'&&alive(b));
   if(beast.species!=='duck'&&mother&&reach(w,beast.at,mother.at,1)&&beast.hunger>=38&&mother.hunger<60&&!mother.disease){
@@ -463,8 +476,13 @@ export function advanceWildlife(w:World,minutes:number,threats:Threats){
   const recovered=Math.min(patch.capacity-patch.amount,Math.floor(patch.progress));
   patch.amount+=recovered;patch.progress-=recovered;
  }
- for(const beast of state.beasts)if(alive(beast))stepWildBeast(w,state,beast,minutes,threats);
+ expireWildTracks(w);
+ for(const beast of state.beasts)if(alive(beast)){
+  const from=beast.at;stepWildBeast(w,state,beast,minutes,threats);
+  if(!same(from,beast.at))noteWildStep(w,beast,from);
+ }
  reviewWildlifePopulation(w,state,createWildBeast);
  reviewPredatorEcology(w,state,createWildBeast);
+ reviewSeasonalMigration(w,w.minute-minutes);
  pruneWildlifeHistory(state);
 }

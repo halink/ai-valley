@@ -1,4 +1,9 @@
-import {reconcileBusinessEstateSupplements} from './estate-business-supplements.js';
+import {canSowField,leasedField,noteLeasedFieldFact} from '../shared/parcel-leases.js';
+import {seasonalWork,seasonalWorkTarget,completeSeasonalWork} from './frontier-field-work.js';
+import {advanceFieldFoodPlans,completeFieldFoodPlan,fieldFoodPlanTarget,noteFieldFoodWork} from './field-food-plan.js';
+import {fieldCultivar,noteFrontierLandChange} from './frontier-seasons.js';
+import {reconcileEstateSupplements} from './estate-business-supplements.js';
+import {sealStorageEstate} from './storage-box.js';
 import {closeUndistributedGift} from './last-wishes.js';
 import {isCustodyAction,custodyTarget,completeCustody,advanceProtectedCustody} from './protected-custody.js';
 import {estateGoods,splitEstateParcels,estateSplitQuantity,acceptEstateParcels,ownedEstateParcels,estateParcel,estateParcels,atEstateParcel,atEstateLocation,type EstateLocation} from './estate-custody.js';
@@ -6,12 +11,15 @@ import {pendingEstateReturns} from './estate-pending.js';
 import {hasEstateDebt,debtClaims,inheritDebtClaims} from './debt.js';
 import {deathProof} from './knowledge.js';
 import {foodTransaction,foodValue} from './food.js';
+import {routeFood} from './food-routes.js';
 import {inheritedFoodOwnership} from './food-ownership-evidence.js';
 import {foodFlowInputs,recordFoodFlow,recordFoodOwnership} from './food-consumption-evidence.js';
 import {industryAssets,inheritIndustry} from './industry.js';
 import {itemKeys,goods,itemLabels} from '../shared/items.js';
 import {physiologyDefaults} from '../shared/physiology.js';
 import {hasTimelyPublicFood} from './estate-emergency-public.js';
+import {completeJoint,jointTarget,prepareJointTitles,recordJointInheritance,resolveJointBirth} from './joint-titles.js';
+import {jointOperation} from '../shared/joint-titles.js';
 import type {Building, ContentDefinition, Inventory, Item, Resident, Vec, World} from '../shared/types.js';
 import type {InheritanceShare, ProductionAction} from '../shared/production.js';
 import {moveCoins} from './economy.js';
@@ -21,7 +29,7 @@ import {advanceFrontierNutrients,initializeFrontierNutrients,soilFertility} from
 import {emitEvent} from './events.js';
 import {distance, same, walkable} from './navigation.js';
 import {ageYears, calendar, DAY} from './time.js';
-import type {BuildingParcel} from './starting-content.js';
+import {currentParcel,currentParcels} from '../shared/land-partitions.js';
 
 /** Food is measured in portions. These varieties share the root-vegetable inventory. */
 export const productiveCrops:ContentDefinition[]=[
@@ -67,7 +75,9 @@ export function initializeProduction(w:World):void {
 export function advanceProduction(w:World):void {
   if(w.mode!=='formal')return;
   initializeProduction(w);
-  reconcileBusinessEstateSupplements(w,id=>estateHeirs(w,id));
+  advanceFieldFoodPlans(w);
+  sealStorageEstate(w);
+  reconcileEstateSupplements(w,id=>estateHeirs(w,id));
   const state=w.production!,elapsed=Math.max(0,w.minute-state.lastMinute);
   for(const [id,inheritance]of Object.entries(state.inheritances)){
     const updated:InheritanceShare[]=[];
@@ -109,10 +119,7 @@ export function advanceProduction(w:World):void {
   state.lastDay=day;state.lastMinute=w.minute;
 }
 
-export function productionParcels(w:World):BuildingParcel[]{
-  const parcels=(w.definitions['land/start@1']?.data.parcels??[]) as BuildingParcel[];
-  return parcels.map((parcel,index)=>({...parcel,ownerId:w.production?.parcelOwners[index]??parcel.ownerId}));
-}
+export const productionParcels=currentParcels;
 function plotClaimError(w:World,r:Resident,at:Vec):string|null {
   if(r.residency!=='resident')return '须先自行定居，才能申请本镇耕地使用权';
   if(!Number.isInteger(at.x)||!Number.isInteger(at.y)||distance(r.at,at)>8)return '只能申请自己眼前已经查看的土地';
@@ -122,7 +129,7 @@ function plotClaimError(w:World,r:Resident,at:Vec):string|null {
   if(pastureContains(w,at))return '不能把正在使用的牧场开垦为农田';
   if(w.plots.some(p=>same(p.at,at))||w.graves.some(g=>distance(g.at,at)<=1)||w.resources.some(s=>same(s.at,at)))return '这块地已有耕作权、墓位或自然资源用途';
   if(w.buildings.some(b=>distance(b.door,at)<=1)||w.residents.some(p=>p.id!==r.id&&p.residency!=='outside'&&same(p.at,at)))return '此处是出入口或有人正在使用';
-  if(constructionLand(w,at))return '此处已有建设用地、院落或工地登记';
+  if(constructionLand(w,at,w.frontierSeasons?r.id:undefined))return '此处已有其他建设用地、院落、租约或工地登记';
   if(!has(r.inventory,{wood:1}))return '开垦需要自有的一份木材制作田界';
   return null;
 }
@@ -178,6 +185,7 @@ function inheritanceError(w:World,r:Resident,id:string):string|null {
 function split(amount:number,index:number,count:number){return Math.floor(amount/count)+(index<amount%count?1:0);}
 /** Pregnancy references become real identities only when the life module records a birth. */
 export function resolveInheritanceBirth(w:World,pendingId:string,childId:string|null):void {
+  resolveJointBirth(w,pendingId,childId);
   for(const [id,inheritance]of Object.entries(w.production?.inheritances??{})){
     const updated:InheritanceShare[]=[];
     for(const share of inheritance.shares){
@@ -201,11 +209,13 @@ export function prepareShares(w:World,id:string):InheritanceShare[]{
   const shares=heirs.map((heirId,index)=>({goodsClaims:claims[index],id:String(index),heirId,coins:split(estate.coins,index,heirs.length),
     inventory:Object.fromEntries(items.map(item=>[item,split(goods[item]??0,index,heirs.length)]).filter(([,n])=>Number(n)>0)) as Inventory,
     plots:[] as string[],buildings:[] as string[],parcels:[] as number[],industryAssets:[] as string[],creditClaims:[] as string[],claimedAt:null as number|null}));
-  w.plots.filter(p=>p.ownerId===id).sort((a,b)=>a.id.localeCompare(b.id)).forEach((p,index)=>shares[index%shares.length].plots.push(p.id));
+  prepareJointTitles(w,id,heirs);
+  w.plots.filter(p=>p.ownerId===id&&(!leasedField(w,p.id)||!!p.crop)).sort((a,b)=>a.id.localeCompare(b.id)).forEach((p,index)=>shares[index%shares.length].plots.push(p.id));
   w.buildings.filter(b=>b.ownerId===id).sort((a,b)=>a.id.localeCompare(b.id)).forEach((b,index)=>shares[index%shares.length].buildings.push(b.id));
-  productionParcels(w).forEach((p,index)=>{if(p.ownerId===id)shares[index%shares.length].parcels.push(index);});
+  productionParcels(w).forEach(p=>{if(p.ownerId===id)shares[p.parcelIndex%shares.length].parcels.push(p.parcelIndex);});
   industryAssets(w,id).sort().forEach((asset,index)=>shares[index%shares.length].industryAssets.push(asset));
   debtClaims(w,id).sort().forEach((claim,index)=>shares[index%shares.length].creditClaims.push(claim));
+  estate.cashDistributionCoinSerial=w.economy?.nextSerial;
   state.inheritances[id]={createdAt:w.minute,shares};return shares;
 }
 
@@ -284,10 +294,14 @@ function emergencyEstateOption(w:World,r:Resident,a:ProductionAction){return eme
 
 export function productionTarget(w:World,r:Resident,a:ProductionAction):{target:Vec;duration:number;error?:string} {
   const fail=(error:string)=>({target:r.at,duration:0,error});
+  if(jointOperation(a.operation))return jointTarget(w,r,a);
   if(isCustodyAction(a))return custodyTarget(w,r,a);
   if(a.operation==='emergencyEstateRation'){const option=emergencyEstateOption(w,r,a);return option?{target:{...option.location.at},duration:5}:fail('须有可核实的本人继承资格、空缺的自有与共屋口粮，以及未支取的一日救急额度；原决定或现物可能已失效');}
   if(a.operation==='collectEstate'){const p=estateParcel(w,a.parcelId);if(w.mode!=='formal'||!adult(w,r)||!p||p.ownerId!==r.id||p.claimId||!Object.values(p.inventory).some(n=>n!>0))return fail('没有已登记归本人、尚待实际领取的原址遗产物资');if(p.location.regional)return fail('物资仍在镇外实际原址，尚无本人到场或运回谷内的安排');if(p.location.inside&&!w.buildings.some(b=>b.id===p.location.inside))return fail('原储物建筑已不存在，物资位置须先实际核验');return {target:{...p.location.at},duration:5};}
   if(w.mode!=='formal'||!adult(w,r))return fail('此项生产或财产安排须由有决定能力的成年人本人办理');
+  if(a.operation==='planFieldFood')return fieldFoodPlanTarget(w,r,a);
+  if(a.operation==='plantCrop'&&a.plotId&&!canSowField(w,a.plotId,r.id))return fail('原租田期限已过，不再新播或领取下一茬种子');
+  if(seasonalWork(a))return seasonalWorkTarget(w,r,a);
   if(a.operation==='collectManure'){
     const heap=w.production?.nutrients?.heaps.find(pile=>pile.id===a.heapId&&pile.ownerId===r.id&&pile.units>0);
     return heap&&!r.inside&&distance(r.at,heap.at)<=12&&walkable(w,heap.at)?{target:heap.at,duration:10}:fail('附近没有本人可收集的畜粪');
@@ -301,7 +315,8 @@ export function productionTarget(w:World,r:Resident,a:ProductionAction):{target:
   if(a.operation==='plantCrop'||a.operation==='clearPlot'){
     const p=w.plots.find(p=>p.id===a.plotId&&p.ownerId===r.id);
     if(!p)return fail('没有这块田地的本人使用权');
-    if(a.operation==='clearPlot')return p.crop?{target:p.at,duration:10}:fail('田里没有需要清理的作物');
+    if(a.fieldPlan&&!a.fieldPlan.every(t=>t.id===p.id&&w.frontierSeasons?.fields[p.id]?.generation===t.generation))return fail('选中的田地实例已变化');
+    if(a.operation==='clearPlot')return p.crop?{target:p.at,duration:a.fieldPlan||fieldCultivar(p.crop.definition)?30:10}:fail('田里没有需要清理的作物');
     if(p.crop||w.industry?.trees.some(t=>t.plotId===p.id&&t.status!=='cut'))return fail('这块地已经种有作物或果树');
     if(!a.cropId||w.definitions[a.cropId]?.kind!=='recipe'||!w.definitions[a.cropId].id.startsWith('crop/'))return fail('没有这种已登记的种植方法');
     const def=w.definitions[a.cropId!];
@@ -330,7 +345,10 @@ function completeProductionAtomic(w:World,r:Resident,a:ProductionAction):string|
   initializeProduction(w);
   if(isCustodyAction(a))return completeCustody(w,r,a);
   const route=productionTarget(w,r,a);if(route.error)return route.error;
+  if(jointOperation(a.operation))return completeJoint(w,r,a);
   if(!same(r.at,route.target))return '须本人实际抵达工作地点';
+  if(a.operation==='planFieldFood')return completeFieldFoodPlan(w,r,a);
+  if(seasonalWork(a))return completeSeasonalWork(w,r,a);
   const fact=(text:string)=>emitEvent(w,{kind:'action',actors:[r.id],place:{...r.at},text});
   if(a.operation==='emergencyEstateRation'){
     const option=emergencyEstateOption(w,r,a)!;
@@ -366,7 +384,14 @@ function completeProductionAtomic(w:World,r:Resident,a:ProductionAction):string|
     emitEvent(w,{kind:'production',actors:[r.id],place:{...r.at},text:`${r.name}用一份堆肥改良了这块田，土壤肥力从 ${before} 升至 ${state.soil[id]}。`});
     return null;
   }
-  if(a.operation==='collectEstate'){const p=estateParcel(w,a.parcelId)!;if(!atEstateParcel(r,p))return '须亲自走到封存物资的实际位置，登记不等于已经取货';credit(r.inventory,p.inventory);p.inventory={};fact(`${r.name}亲自到${p.location.label??'原存放处'}领取自己已经登记的物资，没有移动其他人的份额。`);return null;}
+  if(a.operation==='collectEstate'){
+    const p=estateParcel(w,a.parcelId)!;
+    if(!atEstateParcel(r,p))return '须亲自走到封存物资的实际位置，登记不等于已经取货';
+    routeFood(w,p.id,'person:'+r.id,p.inventory);
+    credit(r.inventory,p.inventory);p.inventory={};
+    fact(`${r.name}亲自到${p.location.label??'原存放处'}领取自己已经登记的物资，没有移动其他人的份额。`);
+    return null;
+  }
   if(a.operation==='saveSeed'){
     const inputs=foodFlowInputs(w,'person:'+r.id,{turnip:1},1,true);
     debit(r.inventory,{turnip:1});credit(r.inventory,{seed:2});w.production!.seedSaved+=2;r.energy=Math.max(0,r.energy-1);
@@ -377,16 +402,18 @@ function completeProductionAtomic(w:World,r:Resident,a:ProductionAction):string|
   }
   if(a.operation==='plantCrop'){
     const p=w.plots.find(p=>p.id===a.plotId)!,def=w.definitions[a.cropId!];
-    debit(r.inventory,def.cost??{seed:1});p.crop={definition:a.cropId!,planted:w.minute,growth:0,wateredDay:-1,lastGrowthDay:Math.floor(w.minute/DAY)};
-    r.skills.farming+=.005;fact(`${r.name}消耗一份种子，在自己的田里播下了${def.data.name}。`);return null;
+    debit(r.inventory,def.cost??{seed:1});noteFrontierLandChange(w,p);p.crop={...(fieldCultivar(a.cropId)?{seasonalGrowth:'0'}:{}),definition:a.cropId!,planted:w.minute,growth:0,wateredDay:-1,lastGrowthDay:Math.floor(w.minute/DAY)};
+    r.skills.farming+=.005;
+    const event=fact(`${r.name}消耗一份种子，在自己的田里播下了${def.data.name}。`);
+    noteLeasedFieldFact(w,p.id,event);noteFieldFoodWork(w,r,a,event);return null;
   }
   if(a.operation==='clearPlot'){
-    w.plots.find(p=>p.id===a.plotId)!.crop=null;fact(`${r.name}自行清理了田里原有的作物，没有获得收成。`);return null;
+    const plot=w.plots.find(p=>p.id===a.plotId)!;plot.crop=null;noteFrontierLandChange(w,plot);noteLeasedFieldFact(w,plot.id,fact(`${r.name}自行清理了田里原有的作物，没有获得收成。`));return null;
   }
   if(a.operation==='claimPlot'){
     debit(r.inventory,{wood:1});const at=a.at!,id=`field-claimed-${at.x}-${at.y}`;
     w.plots.push({id,at:{...at},ownerId:r.id,crop:null});
-    w.production!.reclaimedPlots++;fact(`${r.name}花费一份木材并完成开垦，登记了一块自用耕地。`);return null;
+    noteFrontierLandChange(w,w.plots[w.plots.length-1]);w.production!.reclaimedPlots++;fact(`${r.name}花费一份木材并完成开垦，登记了一块自用耕地。`);return null;
   }
   if(a.operation==='repair'){
     const b=w.buildings.find(b=>b.id===a.buildingId)!;debit(r.inventory,{wood:2,stone:1});b.condition=Math.min(100,b.condition+20);
@@ -400,11 +427,11 @@ function completeProductionAtomic(w:World,r:Resident,a:ProductionAction):string|
   acceptEstateParcels(w,share.goodsClaims??[],r.id,ownership?.parcel);
   for(const p of w.plots)if(share.plots.includes(p.id)&&p.ownerId===id)p.ownerId=r.id;
   for(const b of w.buildings)if(share.buildings.includes(b.id)&&b.ownerId===id){b.ownerId=r.id;if(!r.knownBuildings.includes(b.id))r.knownBuildings.push(b.id);}
-  for(const index of share.parcels){const p=productionParcels(w)[index];if(p?.ownerId===id)w.production!.parcelOwners[index]=r.id;}
+  for(const index of share.parcels){const p=currentParcel(w,index);if(p?.ownerId===id)w.production!.parcelOwners[index]=r.id;}
   // Unfinished structures follow their land or original building, including successor shares.
   for(const p of w.construction?.projects??[]){
     if(p.ownerId!==id||p.status!=='abandoned')continue;
-    const inherits=p.base?share.buildings.includes(p.base.id):share.parcels.some(index=>{const lot=productionParcels(w)[index];return lot&&p.at.x>=lot.x&&p.at.x<lot.x+lot.width&&p.at.y>=lot.y&&p.at.y<lot.y+lot.height;});
+    const inherits=p.base?share.buildings.includes(p.base.id):share.parcels.some(index=>{const lot=currentParcel(w,index);return lot&&p.at.x>=lot.x&&p.at.x<lot.x+lot.width&&p.at.y>=lot.y&&p.at.y<lot.y+lot.height;});
     if(!inherits)continue;
     p.ownerId=r.id;p.managerId=r.id;if(p.base)p.base.ownerId=r.id;
     const known=w.construction!.knownProjects[r.id]??=[];if(!known.includes(p.id))known.push(p.id);
@@ -413,7 +440,8 @@ function completeProductionAtomic(w:World,r:Resident,a:ProductionAction):string|
   share.claimedAt=w.minute;
   if(!r.knownPeople.includes(id))r.knownPeople.push(id);
   const deaths=w.production!.knownDeaths[r.id]??=[];if(!deaths.includes(id))deaths.push(id);
-  if(w.production!.inheritances[id].shares.every(s=>s.claimedAt!==null))estate.status='settled';
+  recordJointInheritance(w,id,r);
+  if(w.production!.inheritances[id].shares.every(s=>s.claimedAt!==null)&&!estate.cashSupplements?.some(s=>!s.claimPrefix))estate.status='settled';
   const event=fact(`${r.name}亲自登记了${w.residents.find(p=>p.id===id)?.name??'亲属'}的本人继承份额，包含 ${share.coins} 枚钱款、${share.plots.length} 块耕地和 ${share.buildings.length} 处建筑；实物留在各自原址，须亲自到场领取；其他人的份额仍各自保全。`);
   if(ownership)recordFoodOwnership(w,{type:'ownership_change',action:'production',operation:'inherit',at:w.minute,eventId:event.id,planId:r.plan?.id??null,estatePersonId:id,shareId:share.id,heirId:r.id,stocks:ownership.stocks});
   return null;

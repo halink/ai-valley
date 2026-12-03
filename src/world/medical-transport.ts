@@ -1,3 +1,5 @@
+import {newbornInArms} from '../shared/pregnancy-preparation.js';
+import {immersed} from './water-rescue.js';
 import {transportOfferOpen,transportPersonalConsent,transportNeedsPersonalConsent,transportConsentUsable} from './medical-transport-consent.js';
 import {presenceArrivalAudit} from './adult-presence.js';
 import {adultEvacuationReason} from './adult-emergency-evacuation.js';
@@ -6,15 +8,19 @@ import {guardianEvacuationReason,guardianKnownAddressPath,guardianGroundReason,g
 import {disasterContains} from '../shared/frontier-hazards.js';
 import {buildingSheltersFrom,medicalDestinationReason} from './building-safety.js';
 import {canInspectBuilding} from './building-knowledge.js';
-import {isRescueDecision} from '../shared/health.js';
-import {aboardFerry,dockedFerryContact,sameFerryContact,releaseRescuedFerryPassenger} from './ferry.js';
+import {isFerryStabilization,isRescueDecision} from '../shared/health.js';
+import {finishBoatAidUse,receivedBoatAid,startBoatAidUse,usingBoatAid} from './ferry-aid.js';
+import {aboardFerry,dockedFerryContact,heldFerryContact,sailingFerryContact,sameFerryContact,sameFerryStabilizationContact,releaseRescuedFerryPassenger} from './ferry.js';
 import {leasedBed} from '../shared/commons.js';
-import type {Action,Resident,Vec,World} from '../shared/types.js';import type {HealthAction,MedicalTransport} from '../shared/health.js';import {activeCases,initializeHealth} from './health.js';import {coLocated} from './proximity.js';import {ageYears,knownAgeYears,DAY} from './time.js';import {findPath,distance,same} from './navigation.js';import {roomLayout,residentBed} from '../shared/rooms.js';import {prepareRoomExit,roomExitReason} from './rooms.js';import {emitEvent} from './events.js';
+import type {Action,Resident,Vec,World} from '../shared/types.js';import type {FerryStabilizationKit,HealthAction,MedicalTransport} from '../shared/health.js';import {activeCases,initializeHealth} from './health.js';import {coLocated} from './proximity.js';import {ageYears,knownAgeYears,DAY} from './time.js';import {findPath,distance,same} from './navigation.js';import {roomLayout,residentBed} from '../shared/rooms.js';import {prepareRoomExit,roomExitReason} from './rooms.js';import {emitEvent} from './events.js';
 export const isTransportAction=(a:HealthAction)=>['rescueOffer','acceptRescue','declineRescue','cancelRescue','rescue','stabilize'].includes(a.operation);
 const person=(w:World,id?:string)=>w.residents.find(r=>r.id===id),place=(w:World,id?:string|null)=>w.buildings.find(b=>b.id===id);
 const capable=(r:Resident|undefined):r is Resident=>!!r&&r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress;
 const adult=(w:World,r:Resident|undefined):r is Resident=>capable(r)&&ageYears(r.bornAt,w.minute)>=18;
 const carrier=(w:World,r:Resident)=>adult(w,r)&&r.energy>=10&&r.health>30;
+const stabilizationMinutes=30;
+const ferryStabilizationContact=(a:HealthAction)=>a.sailingFerryContact??a.heldFerryContact;
+const ferryKits=(w:World)=>w.health?.ferryStabilizationKits??w.health?.heldFerryKits;
 export function passenger(w:World,id:string){return w.health?.transports.find(t=>t.patientId===id&&t.phase==='carrying');}
 /** Expression permits only one's own refusal/stop, even during another plan.
  * It never grants consent, treatment, work, movement, or proxy powers. */
@@ -32,12 +38,13 @@ export function expressiveTransportChoice(w:World,r:Resident,a:Action):boolean {
 function consent(w:World,r:Resident,p:Resident,id?:string){return w.health?.transportOffers.find(o=>o.carrierId===r.id&&o.patientId===p.id&&o.buildingId===id&&transportConsentUsable(w,o,p));}
 /** Shores and boats are distinct physical places even when stale coordinates coincide. */
 function medicalContact(w:World,r:Resident,p:Resident,range:number){
+ if(immersed(w,r.id)||immersed(w,p.id))return false;
  const on=aboardFerry(w,p.id),other=aboardFerry(w,r.id);if(!on&&!other)return coLocated(w,r,p,range);
  if(on&&other)return on.id===other.id&&!!dockedFerryContact(w,r)&&!!dockedFerryContact(w,p)&&coLocated(w,r,p,range);
  if(other)return false;
  const site=dockedFerryContact(w,p);return !!site&&!r.inside&&distance(r.at,site.land)<=range&&findPath(w,r.at,site.land)!==null;
 }
-export function bindFerryContact(w:World,a:HealthAction){if(!['rescueOffer','rescue','stabilize'].includes(a.operation)||a.phase==='delivery'||a.ferryContact)return;const p=person(w,a.targetId),site=p&&dockedFerryContact(w,p);if(site)a.ferryContact=site;}
+export function bindFerryContact(w:World,a:HealthAction){if(!['rescueOffer','rescue','stabilize'].includes(a.operation)||a.phase==='delivery'||a.ferryContact||ferryStabilizationContact(a))return;const p=person(w,a.targetId),site=p&&dockedFerryContact(w,p);if(site)a.ferryContact=site;}
 function ferryContactProblem(w:World,r:Resident,p:Resident,a:HealthAction){
  const on=aboardFerry(w,p.id);if(!on&&!a.ferryContact)return null;
  const site=dockedFerryContact(w,p);if(!site||a.ferryContact&&!sameFerryContact(site,a.ferryContact))return '患者所在船程、船只或原靠泊接触位置已经变化，不能从水上接出';
@@ -46,15 +53,16 @@ function ferryContactProblem(w:World,r:Resident,p:Resident,a:HealthAction){
  return null;
 }
 /** Fresh authority is required for every new emergency movement or stabilization step. */
-export function rescueAuthority(w:World,r:Resident,p:Resident,id?:string,transport=true,range=2):{basis:'consent'|'guardian'|'emergency';evidence:string}|null{
- if(!carrier(w,r)||r.id===p.id||p.status!=='alive'||p.residency==='outside'||p.refusesCare||!medicalContact(w,r,p,range))return null;
+export function rescueAuthority(w:World,r:Resident,p:Resident,id?:string,transport=true,range=2,ferry?:'held'|'sailing'):{basis:'consent'|'guardian'|'emergency';evidence:string}|null{
+ const contact=(provider:Resident,limit:number)=>ferry==='held'?!!heldFerryContact(w,provider,p):ferry==='sailing'?!!sailingFerryContact(w,provider,p):medicalContact(w,provider,p,limit);
+ if(!carrier(w,r)||r.id===p.id||p.status!=='alive'||p.residency==='outside'||p.refusesCare||!contact(r,range))return null;
  if(transport){const offer=consent(w,r,p,id);if(offer)return {basis:'consent',evidence:offer.id};}
  const age=knownAgeYears(p.bornAt,w.minute);
  if(age!==null&&age<6&&p.guardianIds.includes(r.id))return {basis:'guardian',evidence:`guardian:${r.id}:${p.id}`};
  if(p.canDecide&&p.canExpress)return null;
  if(p.health>20&&!activeCases(w,p.id).some(c=>c.stage==='critical'||c.severity>=85))return null;
  // Only a minor has current guardian authority; retained adult IDs are history.
- if(age!==null&&age<18&&p.guardianIds.some(id=>{const g=person(w,id);return adult(w,g)&&medicalContact(w,g,p,2);}))return null;
+ if(age!==null&&age<18&&p.guardianIds.some(id=>{const g=person(w,id);return adult(w,g)&&contact(g,2);}))return null;
  return {basis:'emergency',evidence:`observed:${r.id}:${p.id}:${w.minute}:health=${p.health}:incapacity=${!p.canDecide||!p.canExpress}`};
 }
 function bedAvailable(w:World,id:string,index:number,patientId:string,carrierId?:string){
@@ -109,8 +117,71 @@ function deliveryProblem(w:World,r:Resident,p:Resident,t:MedicalTransport){
 }
 function recipient(w:World,p:Resident){const age=knownAgeYears(p.bornAt,w.minute);if(age===null)return undefined;if(capable(p)&&age>=6)return p;if(age>=18)return undefined;return p.guardianIds.map(id=>person(w,id)).find(g=>adult(w,g)&&medicalContact(w,g,p,2));}
 const fact=(w:World,r:Resident,p:Resident,text:string,audit?:import('../shared/types.js').WorldEvent['audit'])=>emitEvent(w,{kind:'care',actors:[r.id,p.id],place:{...r.at},text,...(audit?{audit}:{})});
+function ferryKit(w:World,r:Resident,a:HealthAction){
+ const activity=r.activity,contact=ferryStabilizationContact(a);
+ return activity?.action===a&&contact?ferryKits(w)?.find(k=>k.helperId===r.id&&k.planId===activity.planId&&k.startedAt===activity.startedAt&&k.boatAidId===a.boatAidId&&sameFerryStabilizationContact(k.contact,contact)):undefined;
+}
+function ferryStabilizationReason(w:World,r:Resident,p:Resident,a:HealthAction){
+ const bound=ferryStabilizationContact(a);
+ if(!bound||Object.keys(a).some(key=>!['type','operation','targetId','heldFerryContact','sailingFerryContact','boatAidId','definition'].includes(key)))return '同船稳护只处理原船程的具名患者';
+ const sailing=bound.mode==='sailing';
+ const contact=sailing?sailingFerryContact(w,r,p):heldFerryContact(w,r,p);
+ if(!contact||!sameFerryStabilizationContact(contact,bound))return sailing?'船已停下、靠泊或改变航段，须在当前实际位置另作决定':'原船已离开停点，或双方已不在该停点同船';
+ if(contact.mode==='sailing'&&r.id===contact.pilotId)return '同船稳护须由当前操船人之外的在场乘员选择';
+ const activity=r.activity;
+ if(activity?.action===a&&(activity.path.length||activity.room||contact.mode===undefined&&!same(activity.target,contact.water)))return '同船稳护须全程留在原船的实际位置';
+ if(p.canDecide&&p.canExpress||!rescueAuthority(w,r,p,undefined,false,2,sailing?'sailing':'held'))return '患者已恢复能力、拒绝或当前有限紧急照护权限已失效';
+ if(r.skills.care<1)return '同船稳护须有基本照护技能';
+ const kit=ferryKit(w,r,a);
+ if(ferryKits(w)?.some(k=>k!==kit&&k.contact.patientId===p.id))return '该乘员已有一人正在现场稳护';
+ if(a.boatAidId!==undefined){
+  const available=contact.mode===undefined&&(kit?usingBoatAid(w,r,contact,a.boatAidId):receivedBoatAid(w,r,contact,a.boatAidId));
+  return available?null:'原停船的具名补给已经失效或不属于本人';
+ }
+ return kit||(r.inventory.medicine??0)>=1&&(r.inventory.water??0)>=1?null:'须预留本人1药剂和1清水';
+}
+export function workFerryStabilization(w:World,r:Resident,a:HealthAction,dt:number):string|null{
+ const problem=transportReason(w,r,a);if(problem)return problem;
+ const activity=r.activity,contact=ferryStabilizationContact(a);
+ if(!activity||activity.action!==a||!contact)return '同船稳护须由实际在场的人独立完成';
+ let kit=ferryKit(w,r,a);
+ if(!kit){
+  if(a.boatAidId!==undefined){
+   const packet=contact.mode===undefined?receivedBoatAid(w,r,contact,a.boatAidId):undefined;
+   if(!packet)return '本人尚未接过原船递来的药剂与清水';
+   startBoatAidUse(packet);
+  }else{r.inventory.medicine!--;r.inventory.water!--;}
+  kit={helperId:r.id,contact:structuredClone(contact),planId:activity.planId,startedAt:activity.startedAt,startWater:{...r.at},worked:0,lastAt:w.minute-dt};
+  if(a.boatAidId!==undefined)kit.boatAidId=a.boatAidId;
+  const kits=ferryKits(w)??(w.health!.ferryStabilizationKits=[]);kits.push(kit);
+  fact(w,r,person(w,contact.patientId)!,`${r.name}在${contact.mode==='sailing'?'航行中的原船':'原停船格'}预留${kit.boatAidId?'从相邻原船实际收到的补给 '+kit.boatAidId+' 中的':'本人'}1药剂、1清水，开始同船有限稳护。`);
+ }
+ kit.worked+=Math.max(0,Math.min(dt,w.minute-kit.lastAt,activity.remaining,stabilizationMinutes-kit.worked));kit.lastAt=w.minute;
+ return null;
+}
+function removeFerryKit(w:World,kit:FerryStabilizationKit){const kits=ferryKits(w)!;kits.splice(kits.indexOf(kit),1);}
+/** Reconcile after physiology and ferry movement so cancelled work releases supplies in the same step. */
+export function reconcileFerryStabilizationKits(w:World,stop:(r:Resident,reason:string)=>void){
+ const kits=ferryKits(w);if(!kits?.length)return;
+ for(const kit of [...kits]){
+  const r=person(w,kit.helperId);if(!r)continue;
+  const a=r.activity?.action;
+  const matching=a?.type==='health'&&ferryKit(w,r,a)===kit;
+  const reason=matching?transportReason(w,r,a):'本人的原同船稳护已停止';
+  if(!reason){if(kit.contact.mode==='sailing'&&r.activity)r.activity.target={...r.at};continue;}
+  const inventory=r.status==='dead'?w.estates.find(e=>e.personId===r.id)?.inventory:r.inventory;
+  if(!inventory)continue;
+  inventory.medicine=(inventory.medicine??0)+1;inventory.water=(inventory.water??0)+1;removeFerryKit(w,kit);
+  if(kit.boatAidId)finishBoatAidUse(w,kit.boatAidId,'released');
+  const p=person(w,kit.contact.patientId);if(p)fact(w,r,p,`${r.name}在实际所在位置结束同船稳护：${reason}。未用药剂和清水已交回原物主。`);
+  if(matching&&r.status==='alive')stop(r,reason);else r.revision++;
+ }
+}
 export function transportReason(w:World,r:Resident,a:HealthAction,mode:'execution'|'menu'='execution'):string|null{
  if(!w.health||!capable(r)&&!expressiveTransportChoice(w,r,a))return '本人当前不能安排救助与护送';
+ const boundFerryContact=a.sailingFerryContact!==undefined||a.heldFerryContact!==undefined;
+ if(boundFerryContact&&(!isFerryStabilization(a)||a.sailingFerryContact!==undefined&&(a.heldFerryContact!==undefined||a.sailingFerryContact?.mode!=='sailing')||a.heldFerryContact?.mode!==undefined))return '须选择原船当前航段或停点的一项有限稳护';
+ if(a.boatAidId!==undefined&&(typeof a.boatAidId!=='string'||!a.boatAidId||a.operation!=='stabilize'||!a.heldFerryContact||a.sailingFerryContact))return '船间补给只可用于原具名停船稳护';
  if(a.evacuationAuthority!==undefined&&(a.evacuationAuthority!=='incapacitated-adult'||a.operation!=='rescue'||a.evacuationDestination!=='safe-ground'||!a.evacuationDangerId))return '成人紧急权限只能用于绑定迫近危险的短程干地撤离';
  if(a.evacuationDestination!==undefined&&(!['known-address','safe-ground'].includes(a.evacuationDestination)||a.operation!=='rescue'||!a.evacuationDangerId))return '已知地址尝试仅适用于绑定现场危险的监护幼儿护送';
  if((a.evacuationGround!==undefined||a.evacuationExitId!==undefined)&&a.evacuationDestination!=='safe-ground')return '干地位置与出口只能用于有限监护灾害撤险';
@@ -129,7 +200,9 @@ export function transportReason(w:World,r:Resident,a:HealthAction,mode:'executio
   const provider=person(w,o.carrierId);return provider?medicalDestinationReason(w,r,place(w,o.buildingId),{provider,menu:mode==='menu'}):'原护送人已经不在';
  }
  if(a.operation==='cancelRescue'){const t=w.health.transports.find(t=>t.id===a.transportId),o=w.health.transportOffers.find(o=>o.id===a.offerId),p=t&&person(w,t.patientId);if(t?.phase==='carrying'&&(r.id===t.patientId||r.id===t.carrierId||t.evacuationAuthority!=='incapacitated-adult'&&p&&knownAgeYears(p.bornAt,w.minute)!==null&&ageYears(p.bornAt,w.minute)<18&&p.guardianIds.includes(r.id)))return null;return o&&transportOfferOpen(w,o)&&[o.carrierId,o.respondentId,o.patientId].includes(r.id)?null:'没有本人可终止的护送安排';}
+ if(a.targetId&&a.operation==='rescue'&&newbornInArms(w,a.targetId))return '须先在实际位置停止原监护人的抱送';
  const p=person(w,a.targetId);if(!p||p.status!=='alive'||p.residency==='outside'||p.id===r.id||!carrier(w,r))return '施救人须有能力，患者须仍在本地存活';
+ if(boundFerryContact)return passenger(w,r.id)||passenger(w,p.id)||w.health.transports.some(t=>t.carrierId===r.id&&t.phase==='carrying')?'已有另一项实际护送':ferryStabilizationReason(w,r,p,a);
  const t=a.transportId?w.health.transports.find(t=>t.id===a.transportId):undefined;
  if(a.phase==='delivery'){if(a.operation!=='rescue'||!t||t.phase!=='carrying'||t.carrierId!==r.id||t.patientId!==p.id||(a.buildingId??null)!==t.buildingId||a.evacuationDangerId!==t.evacuationDangerId||a.evacuationDestination!==t.evacuationDestination||a.evacuationAuthority!==t.evacuationAuthority)return '本人护送已经停止';return deliveryProblem(w,r,p,t);}
  if(aboardFerry(w,r.id)||passenger(w,r.id)||w.health.transports.some(t=>t.carrierId===r.id&&t.phase==='carrying'))return '施救人须在岸上，且未占用另一项实际护送';
@@ -151,16 +224,41 @@ export function transportReason(w:World,r:Resident,a:HealthAction,mode:'executio
  if(a.operation==='rescue')return (r.inventory.cloth??0)>=1&&(r.inventory.water??0)>=1?(rescueAuthority(w,r,p,b.id,true,12)?null:'尚无患者同意、监护职责或当前有限紧急权限'):'接出患者需要本人1布料和1清水';
  return '没有这项救助行动';
 }
-export function transportTarget(w:World,r:Resident,a:HealthAction):{target:Vec;duration:number;error?:string}{bindFerryContact(w,a);const error=transportReason(w,r,a);if(error)return {target:r.at,duration:0,error};const p=person(w,a.targetId);return {target:isRescueDecision(a)?{...r.at}:a.operation==='rescue'&&a.phase==='delivery'?(a.evacuationDestination==='safe-ground'?a.evacuationGround??r.at:place(w,a.buildingId)!.door):a.ferryContact?.land??p?.at??r.at,duration:a.operation==='stabilize'?30:a.operation==='rescue'?15:5};}
+export function transportTarget(w:World,r:Resident,a:HealthAction):{target:Vec;duration:number;error?:string}{bindFerryContact(w,a);const error=transportReason(w,r,a);if(error)return {target:r.at,duration:0,error};const p=person(w,a.targetId);return {target:isRescueDecision(a)||a.sailingFerryContact?{...r.at}:a.operation==='rescue'&&a.phase==='delivery'?(a.evacuationDestination==='safe-ground'?a.evacuationGround??r.at:place(w,a.buildingId)!.door):a.heldFerryContact?.water??a.ferryContact?.land??p?.at??r.at,duration:a.operation==='stabilize'?stabilizationMinutes:a.operation==='rescue'?15:5};}
 function interrupt(w:World,t:MedicalTransport,reason:string){if(t.phase!=='carrying')return;t.phase='interrupted';t.endedAt=w.minute;t.reason=reason;const r=person(w,t.carrierId),p=person(w,t.patientId);if(r?.activity?.action.type==='health'&&r.activity.action.transportId===t.id){r.activity=null;r.plan=null;r.decisionDue=w.minute;r.revision++;}if(p){p.decisionDue=Math.min(p.decisionDue,w.minute);p.revision++;}if(r&&p)fact(w,r,p,`${r.name}与${p.name}的护送在实际当前位置停止：${reason}。`);}
 export function completeTransport(w:World,r:Resident,a:HealthAction):string|null{
  const problem=transportReason(w,r,a);if(problem)return problem;
  if(['acceptRescue','declineRescue'].includes(a.operation)){const o=w.health!.transportOffers.find(o=>o.id===a.offerId)!;o.status=a.operation==='acceptRescue'?'accepted':'declined';if(a.operation==='acceptRescue'){if(r.id===o.patientId)o.personalAcceptedAt=w.minute;else o.proxyAcceptedAt=w.minute;}else for(const t of w.health!.transports)if(t.offerId===o.id)interrupt(w,t,'本人明确拒绝原护送安排');const p=person(w,o.patientId)!;fact(w,r,p,`${r.name}${o.status==='accepted'?'接受':'婉拒'}了将${p.name}亲自护送到${place(w,o.buildingId)!.name}的具体安排；尚未发生搬运。`);return null;}
  if(a.operation==='cancelRescue'){const t=w.health!.transports.find(t=>t.id===a.transportId),o=w.health!.transportOffers.find(o=>o.id===a.offerId);if(o){o.status='cancelled';for(const current of w.health!.transports)if(current.offerId===o.id)interrupt(w,current,'当事人明确撤回原护送安排');}if(t){if(t.evacuationAuthority==='incapacitated-adult'&&r.id===t.patientId&&t.evacuationDangerId){w.health!.evacuationRefusals??=[];if(!w.health!.evacuationRefusals.some(x=>x.patientId===r.id&&x.dangerId===t.evacuationDangerId))w.health!.evacuationRefusals.push({patientId:r.id,dangerId:t.evacuationDangerId,at:w.minute});}if(t.offerId){const offer=w.health!.transportOffers.find(o=>o.id===t.offerId);if(offer)offer.status='cancelled';}interrupt(w,t,'当事人明确停止护送');}return null;}
  const p=person(w,a.targetId)!;
- if(a.phase!=='delivery'&&(aboardFerry(w,p.id)||a.ferryContact)){if(!a.ferryContact||!r.activity||r.activity.action!==a||r.activity.path.length||r.activity.remaining>1e-8||r.inside||!same(r.at,a.ferryContact.land))return '靠泊救助须亲自在原船相邻码头完成实际接触工时';}
+ if(!ferryStabilizationContact(a)&&a.phase!=='delivery'&&(aboardFerry(w,p.id)||a.ferryContact)){if(!a.ferryContact||!r.activity||r.activity.action!==a||r.activity.path.length||r.activity.remaining>1e-8||r.inside||!same(r.at,a.ferryContact.land))return '靠泊救助须亲自在原船相邻码头完成实际接触工时';}
  if(a.operation==='rescueOffer'){const respondent=recipient(w,p)!;const id=`transport-offer:${w.id}:${w.health!.nextSerial++}`;w.health!.transportOffers.push({id,carrierId:r.id,patientId:p.id,respondentId:respondent.id,buildingId:a.buildingId!,createdAt:w.minute,expiresAt:w.minute+DAY,status:'offered',personalAcceptedAt:null,proxyAcceptedAt:null});fact(w,r,p,`${r.name}向${respondent.name}提出将${p.name}护送到${place(w,a.buildingId)!.name}，等待本人或当前监护人自行决定。`);return null;}
- if(a.operation==='stabilize'){const authority=rescueAuthority(w,r,p,undefined,false);if(!authority)return '有限紧急权限已经失效';r.inventory.medicine!--;r.inventory.water!--;const c=activeCases(w,p.id).sort((a,b)=>b.severity-a.severity)[0];if(c){c.treatment+=35;c.severity=Math.max(0,c.severity-35);}p.health=Math.min(100,p.health+8);fact(w,r,p,`${r.name}实际使用本人1药剂、1水为${p.name}完成一次有限稳定处理；之后的治疗和决定权须重新核验。`,{rule:'health/emergency@1',authority:authority.basis,evidence:authority.evidence,scope:['basic-stabilization'],resources:{medicine:1,water:1},providerId:r.id,termination:'本次基本处理已完成，不延续概括权限'});return null;}
+ if(a.operation==='stabilize'){
+  const contact=ferryStabilizationContact(a),mode=contact?.mode==='sailing'?'sailing':contact?'held':undefined;
+  const authority=rescueAuthority(w,r,p,undefined,false,2,mode);if(!authority)return '有限紧急权限已经失效';
+  let evidence=authority.evidence,aboard='',supplies='本人';
+  if(contact){
+   const kit=ferryKit(w,r,a);
+   if(!kit||kit.worked+1e-8<stabilizationMinutes||r.activity!.remaining>1e-8)return '须在原船完成30分钟实际同船稳护';
+   if(contact.mode==='sailing'){
+    const start=kit.startWater??r.at;
+    evidence+=`;sailing-ferry:${contact.tripId}:${contact.boatId}:${contact.holdSerial}:${contact.pilotId}:${start.x},${start.y}:${r.at.x},${r.at.y}`;
+    aboard='，随原船航行连续照护30分钟，患者仍在同一船上';
+   }else{
+    evidence+=`;held-ferry:${contact.tripId}:${contact.boatId}:${contact.holdSerial}:${contact.water.x},${contact.water.y}`;
+    aboard='，在原停船格连续照护30分钟，患者仍在同一船上';
+   }
+   if(kit.boatAidId){
+    finishBoatAidUse(w,kit.boatAidId,'used');
+    evidence+=`;${kit.boatAidId}`;
+    supplies='相邻船只实收补给 '+kit.boatAidId+' 中的';
+   }
+   removeFerryKit(w,kit);
+  }
+  else{r.inventory.medicine!--;r.inventory.water!--;}
+  const c=activeCases(w,p.id).sort((a,b)=>b.severity-a.severity)[0];if(c){c.treatment+=35;c.severity=Math.max(0,c.severity-35);}p.health=Math.min(100,p.health+8);
+  fact(w,r,p,`${r.name}实际使用${supplies}1药剂、1水为${p.name}完成一次有限稳定处理${aboard}；之后的治疗和决定权须重新核验。`,{rule:'health/emergency@1',authority:authority.basis,evidence,scope:['basic-stabilization'],resources:{medicine:1,water:1},providerId:r.id,termination:'本次基本处理已完成，不延续概括权限'});return null;
+ }
  if(!r.activity||r.activity.action!==a||r.activity.path.length||r.activity.room?.path.length||r.activity.remaining>1e-8)return '护送须完成本人实际路线与接触工时';
  if(a.evacuationDestination==='safe-ground')return completeGroundTransport(w,r,p,a);
  const b=place(w,a.buildingId)!;

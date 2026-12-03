@@ -1,8 +1,9 @@
 import {aboardFerry} from './ferry.js';
+import {immersed,waterBody} from './water-rescue.js';
 import type {Activity,Resident,World} from '../shared/types.js';import {coLocated} from './proximity.js';import {findPath} from './navigation.js';import {prepareRoomExit,roomExitReason} from './rooms.js';import {emitEvent} from './events.js';import {bodyBayAvailable} from './funerary.js';
 /** Body and destination locks belong to actual arrangements; interruption never returns a body by teleport. */
 export function reserveBody(w:World,r:Resident,a:Activity):string|null{
- const cargo=a.cargo;if(!cargo)return null;if(aboardFerry(w,cargo.bodyId))return '须先在实际靠泊码头卸下船上遗体';const p=w.residents.find(p=>p.id===cargo.bodyId),g=w.graves.find(g=>g.id===cargo.graveId);
+ const cargo=a.cargo;if(!cargo)return null;if(aboardFerry(w,cargo.bodyId))return '须先在实际靠泊码头卸下船上遗体';if(immersed(w,cargo.bodyId)||waterBody(w,cargo.bodyId))return '遗体在实际水格，不能按陆路接出';const p=w.residents.find(p=>p.id===cargo.bodyId),g=w.graves.find(g=>g.id===cargo.graveId);
  if(!p||p.status!=='dead'||w.graves.some(g=>g.personId===p.id))return '遗体状态已不适用';
  if(cargo.graveId&&(!g||g.personId)||!cargo.graveId&&(!cargo.storageId||!bodyBayAvailable(w,cargo.storageId,cargo.storageSlot!,p.id)))return '目的墓位或实际暂存位置已被占用';
  p.body??={reservedBy:null,carriedBy:null,storedAt:null};if(p.body.reservedBy&&p.body.reservedBy!==r.id||g?.reservedBy&&g.reservedBy!==r.id)return '已有另一位居民在实际办理这具遗体或墓位';
@@ -10,6 +11,7 @@ export function reserveBody(w:World,r:Resident,a:Activity):string|null{
 }
 export function bodyPickup(w:World,r:Resident,dt:number):string|null{
  const a=r.activity,cargo=a?.cargo;if(!a||!cargo||cargo.pickedUp)return null;const p=w.residents.find(p=>p.id===cargo.bodyId),g=w.graves.find(g=>g.id===cargo.graveId),b=w.buildings.find(b=>b.id===cargo.storageId);
+ if(immersed(w,cargo.bodyId)||waterBody(w,cargo.bodyId))return '遗体在实际水格，不能按陆路接出';
  if(!p||p.status!=='dead'||p.body?.reservedBy!==r.id||cargo.graveId&&(!g||g.personId||g.reservedBy!==r.id)||!cargo.graveId&&(!b||b.condition<=0||!bodyBayAvailable(w,b.id,cargo.storageSlot!,p.id))||!coLocated(w,r,p,1))return '须亲自进入遗体所在位置并继续持有本人实际搬运与接收安排';
  cargo.pickupRemaining=Math.max(0,(cargo.pickupRemaining??20)-dt);if(cargo.pickupRemaining>0)return null;const target=g?.at??b!.door,path=findPath(w,r.at,target,!!g);if(path===null)return '接收位置的通路已经阻断';
  // The legally picked-up body ceases to be an obstacle, but other bodies do not.

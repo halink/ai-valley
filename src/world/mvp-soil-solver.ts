@@ -30,5 +30,8 @@ export function soilPrefix(start:SoilAmounts,rates:SoilRates,duration:bigint):So
   if(left>0n){phase(1n,a.snow+n);left--;}
   phase(left,n);
  }
- return Object.fromEntries(SOIL_KEYS.map(k=>[k,a[k].toString()])) as unknown as SoilAmounts;
+ return Object.fromEntries([
+  ...SOIL_KEYS.map(k=>[k,a[k].toString()]),
+  ...(Object.prototype.hasOwnProperty.call(start,'spiritWater')?(()=>{const sw=BigInt(start.spiritWater!);if(sw<0n)throw Error('soil_invalid_solver_input');return [['spiritWater',sw.toString()] as const];})():[]),
+ ]) as unknown as SoilAmounts;
 }

@@ -6,6 +6,7 @@ const RECIPES := {
 	"moss_roof": [0, "626b5d"],
 	"clay_roof": [0, "9c735a"],
 	"river_roof": [0, "637477"],
+	"ink_roof": [0, "424e50"],
 	"plum_roof": [0, "876660"],
 	"wood": [1, "a17d56"],
 	"light_wood": [1, "b18e61"],

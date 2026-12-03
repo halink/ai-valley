@@ -11,7 +11,7 @@ const {OFFLINE_SCENARIOS,OFFLINE_PROTOCOL,sourceManifest,persistedWorldFingerpri
 if(!OFFLINE_SCENARIOS.includes(scenario))throw new Error('offline_scenario_required');
 const root=fileURLToPath(new URL('..',import.meta.url)).replace(/\/$/,''),directory=AcceptanceRunDirectory.inherit(4);
 if(sourceManifest(root).sourceFingerprint!==fingerprint)throw new Error('offline_source_changed');
-const {createFrontierWorld}=await import('../src/world/formal-seed.ts');
+const {createLegacyFrontierWorld}=await import('../src/world/formal-seed.ts');
 const {WorldStore}=await import('../src/server/store.ts');
 const {ValleyRuntime}=await import('../src/server/runtime.ts');
 const {AcceptanceEvidenceWriter}=await import('../src/server/acceptance-evidence-writer.ts');
@@ -47,7 +47,7 @@ try{
   const rejected=probes.map(probe=>{try{probe();return false;}catch(error){return /^offline_/.test(error.message);}});
   directory.writeJson('offline-guard-probes.json',{environmentEmpty:Object.keys(process.env).length===0,rejected,allRejected:rejected.every(Boolean)});
  }
- const world=createFrontierWorld(OFFLINE_PROTOCOL.seed);
+ const world=createLegacyFrontierWorld(OFFLINE_PROTOCOL.seed);
  store=new WorldStore(directory.reserveDatabase());store.commit(world,null);
  writer=new AcceptanceEvidenceWriter({directory:directory.child('evidence'),sourceFingerprint:fingerprint,worldId:world.id,fromMinute:world.minute,
   io:scenario==='writer_failure'?{writeSync:(...args)=>{if(failWrites)throw new Error('synthetic_write_failure');return writeSync(...args);}}:undefined});

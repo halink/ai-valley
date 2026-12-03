@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>栖谷 · AI Valley</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	width: 100%;
+	height: 100%;
+}
+
+body {
+	color: #3e382f;
+	background-color: #f4ecd9;
+	overflow: hidden;
+	touch-action: none;
+	font-family: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "PingFang SC", "Microsoft YaHei", Georgia, serif;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status {
+	position: fixed;
+	inset: 0;
+	z-index: 10;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	padding: 24px;
+	box-sizing: border-box;
+	background:
+		radial-gradient(ellipse at 50% 42%, rgba(251, 246, 234, 0.92) 0%, rgba(244, 236, 217, 0.98) 58%, rgba(231, 220, 196, 1) 100%);
+	transition: opacity 0.32s ease;
+}
+
+#status.fading {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.valley-card {
+	width: min(360px, 88vw);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+}
+
+.valley-crest {
+	width: 240px;
+	height: 82px;
+	margin-bottom: 14px;
+	opacity: 0.92;
+}
+
+.valley-title-row {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	margin-bottom: 8px;
+}
+
+.valley-seal {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: #a6493e;
+	box-shadow: 0 0 0 3px rgba(166, 73, 62, 0.14);
+}
+
+.valley-title {
+	margin: 0;
+	font-size: 30px;
+	font-weight: 500;
+	letter-spacing: 0.28em;
+	text-indent: 0.28em;
+	color: #3e382f;
+}
+
+.valley-sub {
+	margin: 0 0 24px;
+	font-size: 14px;
+	letter-spacing: 0.12em;
+	color: #5c6c5e;
+}
+
+#status-progress-wrap {
+	width: 100%;
+	display: none;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+}
+
+.progress-track {
+	width: 100%;
+	height: 6px;
+	border-radius: 999px;
+	background: rgba(128, 98, 76, 0.16);
+	overflow: hidden;
+	box-shadow: inset 0 1px 2px rgba(62, 56, 47, 0.08);
+}
+
+.progress-fill {
+	height: 100%;
+	width: 18%;
+	border-radius: 999px;
+	background: linear-gradient(90deg, #70866c 0%, #7fa69b 100%);
+	transition: width 0.18s ease-out;
+}
+
+.progress-fill.indeterminate {
+	width: 34%;
+	animation: valley-drift 1.6s ease-in-out infinite;
+}
+
+@keyframes valley-drift {
+	0% { transform: translateX(-110%); }
+	100% { transform: translateX(320%); }
+}
+
+.progress-caption {
+	font-size: 13px;
+	color: #4f5d50;
+	letter-spacing: 0.04em;
+	font-variant-numeric: tabular-nums;
+}
+
+.progress-bytes {
+	font-size: 12px;
+	color: #7d7463;
+	min-height: 16px;
+	font-variant-numeric: tabular-nums;
+}
+
+#status-notice {
+	display: none;
+	margin-top: 16px;
+	width: 100%;
+	box-sizing: border-box;
+	background: #fbf3e8;
+	border: 1px solid rgba(166, 73, 62, 0.45);
+	border-radius: 10px;
+	color: #8b3c32;
+	font-size: 13px;
+	line-height: 1.55;
+	padding: 12px 14px;
+	text-align: left;
+	word-break: break-word;
+}
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas">
+			当前浏览器不支持 Canvas，请更换现代浏览器打开栖谷。
+		</canvas>
+
+		<noscript>
+			需要启用 JavaScript 才能进入栖谷。
+		</noscript>
+
+		<div id="status" role="status" aria-live="polite">
+			<div class="valley-card">
+				<svg class="valley-crest" viewBox="0 0 240 82" fill="none" aria-hidden="true">
+					<path d="M8 66 Q48 28 96 50 T184 36 Q210 28 232 66 Z" fill="#c6d0c2" fill-opacity="0.52" />
+					<path d="M22 68 Q76 34 128 54 T224 68 Z" fill="#8fa396" fill-opacity="0.45" />
+					<path d="M46 69 Q116 61 194 69" stroke="#71999a" stroke-opacity="0.48" stroke-width="1.5" stroke-linecap="round" />
+					<circle cx="176" cy="24" r="5" fill="#e8c57f" fill-opacity="0.88" />
+					<circle cx="176" cy="24" r="10" fill="#e8c57f" fill-opacity="0.22" />
+				</svg>
+				<div class="valley-title-row">
+					<span class="valley-seal" aria-hidden="true"></span>
+					<h1 class="valley-title">栖谷</h1>
+				</div>
+				<p class="valley-sub" id="status-sub">山谷渐明，静候片刻…</p>
+				<div id="status-progress-wrap">
+					<div class="progress-track">
+						<div id="status-progress-fill" class="progress-fill indeterminate"></div>
+					</div>
+					<div id="status-caption" class="progress-caption">正在唤醒山谷…</div>
+					<div id="status-bytes" class="progress-bytes"></div>
+				</div>
+				<div id="status-notice"></div>
+			</div>
+		</div>
+
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const progressWrap = document.getElementById('status-progress-wrap');
+	const progressFill = document.getElementById('status-progress-fill');
+	const statusCaption = document.getElementById('status-caption');
+	const statusBytes = document.getElementById('status-bytes');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			initializing = false;
+			statusMode = mode;
+			statusOverlay.classList.add('fading');
+			setTimeout(() => {
+				if (statusOverlay.parentNode) {
+					statusOverlay.remove();
+				}
+			}, 340);
+			return;
+		}
+		progressWrap.style.display = mode === 'progress' ? 'flex' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line, idx) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			if (idx < lines.length - 1) {
+				statusNotice.appendChild(document.createElement('br'));
+			}
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('载入山谷时遇到未知错误，请刷新重试。');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			const missingMsg = '当前浏览器缺少运行栖谷所需的特性：\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					const ratio = Math.min(1, current / total);
+					const pct = Math.round(ratio * 100);
+					progressFill.classList.remove('indeterminate');
+					progressFill.style.width = Math.max(4, pct) + '%';
+					const curMB = (current / 1048576).toFixed(1);
+					const totMB = (total / 1048576).toFixed(1);
+					if (ratio >= 0.995) {
+						statusCaption.textContent = '山谷已至，正在铺展画卷…';
+						statusBytes.textContent = totMB + ' MB';
+					} else {
+						statusCaption.textContent = '正在载入山谷 · ' + pct + '%';
+						statusBytes.textContent = curMB + ' / ' + totMB + ' MB';
+					}
+				} else {
+					progressFill.classList.add('indeterminate');
+					progressFill.style.width = '';
+					statusCaption.textContent = '正在唤醒山谷…';
+					statusBytes.textContent = '';
+				}
+			},
+		}).then(() => {
+			progressFill.classList.remove('indeterminate');
+			progressFill.style.width = '100%';
+			statusCaption.textContent = '已入栖谷';
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>

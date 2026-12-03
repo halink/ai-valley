@@ -26,7 +26,7 @@ function domain(c:ActionChoice):Focus {
  if(a.type==='design')return a.operation==='draw'&&a.kind==='building'?'construction':'industry';
  if(a.type==='industry')return 'industry';if(['businessRelocation','premises','debt','foreignTrade','economy','employment','offer','accept'].includes(a.type))return 'trade';
  if(a.type==='landRights'||a.type==='construction'||a.type==='buildingMigration'||a.type==='build')return 'construction';if(a.type==='civic'||a.type==='publicDuty')return 'community';
- if(['adultPresence','longCare','health','care'].includes(a.type))return 'care';if(a.type==='education'||a.type==='learn')return 'learning';
+ if(['mealProxy','adultPresence','longCare','health','care'].includes(a.type))return 'care';if(a.type==='education'||a.type==='learn')return 'learning';
  if(a.type==='bury'||a.type==='funerary'||a.type==='lastWish')return 'funerary';if(a.type==='culture'||a.type==='social'||a.type==='talk')return 'social';
  if(a.type==='regionSurvey')return 'exploration';
  if(a.type==='ferry')return a.operation==='build'||a.operation==='repair'?'construction':'exploration';if(['move','leave','travelToValley','stayOutside'].includes(a.type))return 'exploration';return 'family';
@@ -45,7 +45,7 @@ function foodAcquisition(context:DecisionContext,c:ActionChoice){
  if(a.type==='gather')return context.resources.some(r=>r.id===a.resourceId&&r.kind==='bush');
  return a.type==='cook'||a.type==='publicDuty'&&a.operation==='receive';
 }
-function waterCare(c:ActionChoice){return c.action.type==='waterSupply'&&['authorizeAssist','assistDrink','serveChild'].includes(c.action.operation);}
+function waterCare(c:ActionChoice){return c.action.type==='waterSupply'&&['authorizeAssist','assistDrink','serveChild','serveCarriedChild'].includes(c.action.operation);}
 /** Retaining a supply presentation must not purchase its slot with an
  * already selected safety action, refusal, withdrawal or consent pair. */
 function mayYieldToWater(context:DecisionContext,c:ActionChoice,priority:ReadonlySet<ActionChoice>){
@@ -118,11 +118,23 @@ export function focusedChoices(context:DecisionContext,all:ActionChoice[]):Actio
   const care=all.filter(c=>c.action.type==='industry'&&c.action.operation===op);
   if(care[0])add(care[0]);rotate(care.slice(1),1);
  }
+ rotate(all.filter(c=>c.action.type==='industry'&&c.action.operation==='stockBarnFeed'),2);
+ rotate(all.filter(c=>c.action.type==='industry'&&c.action.operation==='moveAnimal'&&!c.action.pastureId),2);
  // One local verification and one already verified stay remain choices under load.
+ for(const op of ['receive','accept','withdraw','designate'])rotate(all.filter(c=>c.action.type==='mealProxy'&&c.action.operation===op),1);
  for(const op of ['verify','stay'])rotate(all.filter(c=>c.action.type==='adultPresence'&&c.action.operation===op),1);
  // Finite child-care choices must remain reachable beside a large ordinary agenda.
- for(const op of ['rescueMeal','feed','offer','review','requestHelp','postHelp','sendHelp','readHelp','visitHelp','withdrawHelp'])rotate(all.filter(c=>c.action.type==='emergencyCare'&&c.action.operation===op),1);
+ for(const op of ['rescueMeal','feed','offer','review','inviteRelief','declineRelief','requestHelp','postHelp','sendHelp','readHelp','visitHelp','withdrawHelp'])rotate(all.filter(c=>c.action.type==='emergencyCare'&&c.action.operation===op),1);
  // A new care category must not crowd out the existing independent estate-preservation offer.
+ rotate(all.filter(c=>c.action.type==='production'&&c.action.operation==='custodyPetition'),2,15);
+ rotate(all.filter(c=>c.action.type==='production'&&c.action.operation==='custodyDeclineWitness'),1);
+ const appeals=all.filter(c=>c.action.type==='production'&&c.action.operation==='custodyAppeal');
+ rotate(appeals.filter(c=>c.action.type==='production'&&c.action.appealStep==='visit'),1);
+ const entries=[...new Set(appeals.flatMap(c=>c.action.type==='production'&&c.action.recordId?[c.action.recordId]:[]))];
+ for(let i=0;i<Math.min(2,entries.length);i++){
+  const id=entries[(Math.floor(context.minute/15)+i)%entries.length];
+  appeals.filter(c=>c.action.type==='production'&&c.action.recordId===id).forEach(add);
+ }
  const custody=all.filter(c=>c.action.type==='production'&&c.action.operation==='custodyOffer');
  if(custody[0])add(custody[0]);rotate(custody.slice(1),1);
  // Keep one complete personal transport response together, including birthday
@@ -139,20 +151,60 @@ export function focusedChoices(context:DecisionContext,all:ActionChoice[]):Actio
  const waterPriority=new Set(result);
  // Keep one bounded last-wish workflow and its separate refusal alongside ordinary choices.
  rotate(all.filter(c=>c.action.type==='lastWish'&&c.action.operation==='declare'),1);
+ const amendments=all.filter(c=>c.action.type==='lastWish'&&c.action.operation==='appendBequest');
+ if(amendments.length)for(let i=0;i<Math.min(4,amendments.length);i++)add(amendments[(2*Math.floor(context.minute)+i)%amendments.length]);
  rotate(all.filter(c=>c.action.type==='lastWish'&&['read','revoke'].includes(c.action.operation)),1);
- for(const pair of [['witness','declineWitness'],['approveGift','refuseGift'],['acceptGift','declineGift']]){const offers=all.filter(c=>c.action.type==='lastWish'&&pair.includes(c.action.operation)),selected=offers[Math.floor(context.minute/30)%Math.max(1,offers.length)];if(selected?.action.type==='lastWish'){const wishId=selected.action.wishId;offers.filter(c=>c.action.type==='lastWish'&&c.action.wishId===wishId).forEach(add);}}
+ for(const pair of [['witness','declineWitness'],['approveGift','refuseGift','refuseTool','opposeBequest'],['acceptGift','acceptTool','declineGift','declineTool','registerBequest','declineBequest']]){const offers=all.filter(c=>c.action.type==='lastWish'&&pair.includes(c.action.operation)),selected=offers[Math.floor(context.minute/30)%Math.max(1,offers.length)];if(selected?.action.type==='lastWish'){const wishId=selected.action.wishId;offers.filter(c=>c.action.type==='lastWish'&&c.action.wishId===wishId).forEach(add);}}
  const burials=all.filter(c=>c.action.type==='bury'&&!!c.action.wishId),burial=burials[Math.floor(context.minute/30)%Math.max(1,burials.length)];if(burial?.action.type==='bury'){const targetId=burial.action.targetId;all.filter(c=>c.action.type==='bury'&&c.action.targetId===targetId&&c.id.startsWith('lastWish.')).forEach(add);}
+ // Restore the available responses for one observed public payment without letting a long receipt register occupy the agenda.
+ const paymentCases=all.filter(c=>c.action.type==='civic'&&c.action.operation==='reviewTicket');
+ const selectedCase=paymentCases[Math.floor(context.minute/30)%Math.max(1,paymentCases.length)]?.action;
+ if(selectedCase?.type==='civic'&&selectedCase.operation==='reviewTicket')paymentCases.filter(c=>c.action.type==='civic'&&c.action.operation==='reviewTicket'&&c.action.ticketId===selectedCase.ticketId).forEach(add);
+ const creditCases=all.filter(c=>c.id.startsWith('civic.credit.')&&!c.id.startsWith('civic.credit.propose.')&&'creditId' in c.action);
+ const selectedCredit=creditCases[Math.floor(context.minute/15)%Math.max(1,creditCases.length)]?.action;
+ if(selectedCredit&&'creditId' in selectedCredit)creditCases.filter(c=>'creditId' in c.action&&c.action.creditId===selectedCredit.creditId).forEach(add);
+ rotate(all.filter(c=>c.id.startsWith('civic.credit.propose.')),2);
+ const publicVotes=all.filter(c=>c.action.type==='civic'&&c.action.operation==='vote');
+ const currentVote=publicVotes[(2*Math.floor(context.minute/15))%Math.max(1,publicVotes.length)]?.action;
+ if(currentVote?.type==='civic'&&currentVote.operation==='vote')publicVotes.filter(c=>c.action.type==='civic'&&c.action.operation==='vote'&&c.action.proposalId===currentVote.proposalId).forEach(add);
+ // A resident can answer one actual teaching offer either way, and personally adopt it in a short live festival window.
+ const teachings=all.filter(c=>c.action.type==='culture'&&['acceptCustom','declineCustom'].includes(c.action.operation));
+ const teaching=teachings[Math.floor(context.minute/30)%Math.max(1,teachings.length)]?.action;
+ if(teaching?.type==='culture')teachings.filter(c=>c.action.type==='culture'&&c.action.teachingId===teaching.teachingId).forEach(add);
+ for(const op of ['practiceCustom','supplySponsored','teachCustom'])rotate(all.filter(c=>c.action.type==='culture'&&c.action.operation===op),1);
+ rotate(all.filter(c=>c.action.type==='culture'&&c.action.operation==='propose'&&c.action.repeatOf),1);
+ const festivalReplies=all.filter(c=>c.action.type==='culture'&&c.action.operation==='declineInvite');
+ if(festivalReplies.length){
+  const reply=festivalReplies[Math.floor(context.minute/15)%festivalReplies.length];
+  add(reply);
+  const action=reply.action;
+  if(action.type==='culture')all.filter(c=>c.action.type==='culture'&&c.action.operation==='rsvp'&&c.action.eventId===action.eventId).forEach(add);
+ }
+ rotate(all.filter(c=>c.action.type==='civic'&&c.action.operation==='propose'&&c.action.measure.kind==='festivalSponsor'),1);
+ // A resident with a physical source rack can apply at the common wall. Keep withdrawal beside the offered work.
+ rotate(all.filter(c=>c.action.type==='civic'&&c.action.operation==='propose'&&c.action.measure.kind==='installRack'),1);
+ const installation=all.find(c=>c.action.type==='design'&&['mountRack','stopRack','dismantleRack'].includes(c.action.operation))?.action;
+ if(installation?.type==='design'&&'projectId' in installation)all.filter(c=>c.action.type==='design'&&'projectId' in c.action&&c.action.projectId===installation.projectId).forEach(add);
+ rotate(all.filter(c=>c.action.type==='design'&&c.action.operation==='reviseRack'),1);
  // Land replies stay paired and objections remain available beside consent.
  const landVotes=all.filter(c=>c.action.type==='landRights'&&c.action.operation==='vote');
  const landVote=landVotes[Math.floor(context.minute/30)%Math.max(1,landVotes.length)];
  if(landVote?.action.type==='landRights'){const applicationId=landVote.action.applicationId;landVotes.filter(c=>c.action.type==='landRights'&&c.action.applicationId===applicationId).forEach(add);}
- for(const operation of ['object','read','post','register','survey'])rotate(all.filter(c=>c.action.type==='landRights'&&c.action.operation===operation),1);
+ for(const operation of ['object','read','post','register','survey','acceptHandover','refuseHandover'])rotate(all.filter(c=>c.action.type==='landRights'&&c.action.operation===operation),1);
+ for(const kind of ['renew','amend','handover'])rotate(all.filter(c=>c.action.type==='landRights'&&c.action.operation==='survey'&&c.action.revisionKind===kind),1);
+ rotate(all.filter(c=>c.action.type==='landRights'&&c.action.operation==='survey'&&c.action.parcelIndex!==undefined),1);
+ for(const op of ['measurePartition','finishMeasure','readPartition','agreePartition','refusePartition','registerPartition'])rotate(all.filter(c=>c.action.type==='landRights'&&c.action.operation===op),op==='measurePartition'?2:1);
+ rotate(all.filter(c=>c.id.startsWith('land.partition.visit.')),1);
+ for(const op of ['offerFieldLease','acceptFieldLease','declineFieldLease','withdrawFieldLease','prepareLeasedField','inspectFieldLease','offerParcel','buyParcel','declineParcel','cancelParcel','inspectParcelSale'])rotate(all.filter(c=>c.action.type==='landRights'&&c.action.operation===op&&(c.id.startsWith('field.lease.')||c.action.leaseId)),1);
+ for(const kind of ['plant','water','harvest'])rotate(all.filter(c=>c.id.startsWith('field.lease.')&&c.action.type===kind),1);
+ rotate(all.filter(c=>c.id.startsWith('field.lease.visit.')||c.id.startsWith('field.lease.revisit.')),1);
  const regionVotes=all.filter(c=>c.action.type==='regionSurvey'&&c.action.operation==='vote');
  const regionVote=regionVotes[Math.floor(context.minute/30)%Math.max(1,regionVotes.length)];
  if(regionVote?.action.type==='regionSurvey'&&'surveyId'in regionVote.action){const id=regionVote.action.surveyId;regionVotes.filter(c=>c.action.type==='regionSurvey'&&'surveyId'in c.action&&c.action.surveyId===id).forEach(add);}
  for(const operation of ['object','read','post','open','survey'])rotate(all.filter(c=>c.action.type==='regionSurvey'&&c.action.operation===operation),1);
  rotate(all.filter(c=>c.id.startsWith('regionSurvey.board.')||c.id.startsWith('regionSurvey.return.')),2);
  rotate(all.filter(c=>c.action.type==='economy'&&c.action.operation==='open'),2);
+ for(const op of ['inspectConsign','offerConsign','acceptConsign','declineConsign','deliverConsign','withdrawConsign','collectConsign'])rotate(all.filter(c=>c.action.type==='economy'&&c.action.operation===op),op==='offerConsign'?2:1);
  rotate(all.filter(c=>c.id.startsWith('businessRelocation.')),3);
  for(const operation of ['offer','accept','decline','surrender','collect'])rotate(all.filter(c=>c.action.type==='premises'&&c.action.operation===operation),1);
  // A crowd of expiring commitments must not consume the slots reserved above.
@@ -237,5 +289,28 @@ export function focusedChoices(context:DecisionContext,all:ActionChoice[]):Actio
  // row: 56 ordinary + 2 water + 1 cooking + 1 planting, before live stops.
  // The selected field uses spare space or a surplus reflection. Only a
  // fully saturated menu grows by one; existing non-reflection rows stay put.
- return restoreHarvestMeal(context,all,restoreKnownLandChoice(field,restorePlantCropChoice(planting,result,limit),limit),limit);
+ const menu=restoreHarvestMeal(context,all,restoreKnownLandChoice(field,restorePlantCropChoice(planting,result,limit),limit),limit);
+ const hallHelp=all.find(c=>c.action.type==='emergencyCare'&&c.action.operation==='requestHelp'&&c.action.helpHallId);
+ if(hallHelp&&!menu.some(c=>c.id===hallHelp.id))menu.push(hallHelp);
+ const householdReplies=all.filter(c=>c.action.type==='household'&&c.action.operation==='respond');
+ const reply=householdReplies[(2*Math.floor(context.minute/15))%Math.max(1,householdReplies.length)]?.action;
+ if(reply?.type==='household')for(const row of householdReplies){
+  if(row.action.type==='household'&&row.action.poolId===reply.poolId&&!menu.some(c=>c.id===row.id))menu.push(row);
+ }
+ for(const operation of ['supplyReserve','openReserve','deliverReserve']){
+  const supplies=all.filter(c=>c.action.type==='civic'&&c.action.operation===operation);
+  const row=supplies[Math.floor(context.minute/15)%Math.max(1,supplies.length)];
+  if(row&&!menu.some(c=>c.id===row.id))menu.push(row);
+ }
+ // Keep one rotating, already validated crossing at the bank without displacing other choices.
+ const crossings=all.filter(c=>c.action.type==='construction'&&c.action.operation==='propose'&&c.action.kind==='bridge');
+ const crossing=crossings[Math.floor(context.minute/30)%Math.max(1,crossings.length)];
+ if(crossing&&!menu.some(c=>c.id===crossing.id))menu.push(crossing);
+ const shopSupply=all.filter(c=>c.id.startsWith('civic.reserveShop.'));
+ const pickup=shopSupply.filter(c=>c.action.type==='civic'&&c.action.operation==='pickupReserveShopCargo');
+ const selectedPickup=pickup[Math.floor(context.minute/30)%Math.max(1,pickup.length)];
+ for(const row of shopSupply)if((!pickup.includes(row)||row===selectedPickup)&&!menu.some(c=>c.id===row.id))menu.push(row);
+ const closedShopCash=all.find(c=>c.id.startsWith('economy.closed-cash.'));
+ if(closedShopCash&&!menu.some(c=>c.id===closedShopCash.id))menu.push(closedShopCash);
+ return menu;
 }

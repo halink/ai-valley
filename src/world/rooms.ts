@@ -1,6 +1,6 @@
 import {clearRoomPoint} from './commons-observation.js';
 import {dutyReason} from './public-duties.js';
-import {canReachCommonsTable} from './commons-observation.js';
+import {commonsTableAccess} from './commons-observation.js';
 import {isWaterSupportAction} from '../shared/water-support.js';
 import {premisesWorkReason} from '../shared/premises.js';
 import {custodyInspectionEntryProblem,noteCustodyInspectionFailure} from './protected-custody.js';
@@ -13,9 +13,30 @@ import {isSelfCareAction} from './self-care.js';
 import {recordResidentMovement} from './completed-movement.js';
 import type {Resident,Vec,World} from '../shared/types.js';
 import {actionRoom,roomLayout,roomPath} from '../shared/rooms.js';
+import {MVP_HALL} from '../shared/mvp-hamlet.js';
+import {hasMvpKitchen,hasMvpStoveWork,mvpKitchenReason} from './mvp-pantry.js';
 export function initializeRooms(w:World){if(w.mode==='formal')w.rooms??={tick:-1,claims:[],beds:{}};}
-export function beginRoomTick(w:World){initializeRooms(w);if(!w.rooms)return;w.rooms.tick=w.minute;w.rooms.claims=[];
- for(const r of w.residents.filter(r=>r.status==='alive'&&r.activity&&r.activity.path.length===0&&!r.activity.room?.path.length).sort((a,b)=>a.activity!.startedAt-b.activity!.startedAt||a.id.localeCompare(b.id))){const slot=actionRoom(w,r,r.activity!);if(slot&&r.inside===slot.building.id&&r.roomAt?.x===slot.target.x&&r.roomAt?.y===slot.target.y){claim(w,r,slot.key,slot.group,slot.building.id);if(r.activity!.action.type==='publicDuty'&&r.activity!.action.operation==='receive'&&slot.key==='kitchen')claim(w,r,'table',slot.group,slot.building.id);}}
+export function beginRoomTick(w:World){
+ initializeRooms(w);
+ if(!w.rooms)return;
+ w.rooms.tick=w.minute;w.rooms.claims=[];
+ const ordinaryKitchen=hasMvpKitchen(w);
+ const present=w.residents.flatMap(r=>{
+  const a=r.activity;
+  if(r.status!=='alive'||!a||a.path.length||a.room?.path.length)return [];
+  const slot=actionRoom(w,r,a);
+  if(!slot||r.inside!==slot.building.id||r.roomAt?.x!==slot.target.x||r.roomAt.y!==slot.target.y)return [];
+  const cook=ordinaryKitchen&&a.action.type==='mvpCookIngredients'?a.action:null;
+  if(cook&&(a.room?.mode==='exit'||r.at.x!==slot.building.door.x||r.at.y!==slot.building.door.y||r.health<=0||mvpKitchenReason(w,r,cook)))return [];
+  // A travelling plan's departure time gives no priority at this stove.
+  // Newly arrived cooks share this tick's start and break ties by identity.
+  return [{r,slot,working:!!cook&&hasMvpStoveWork(a),priority:cook?w.minute:a.startedAt}];
+ });
+ present.sort((a,b)=>Number(b.working)-Number(a.working)||a.priority-b.priority||a.r.id.localeCompare(b.r.id));
+ for(const {r,slot} of present){
+  claim(w,r,slot.key,slot.group,slot.building.id);
+  if(r.activity!.action.type==='publicDuty'&&r.activity!.action.operation==='receive'&&slot.key==='kitchen')claim(w,r,'table',slot.group,slot.building.id);
+ }
 }
 type RoomClaimFailure={message:string;code?:'room_slot_contended'};
 function claim(w:World,r:Resident,key:string,group:string,id:string,start=w.minute,end=w.minute+.000001):RoomClaimFailure|null {
@@ -86,7 +107,19 @@ export function moveInRoom(w:World,r:Resident,dt:number):{moving:boolean;error?:
  if(a.action.type==='production'&&a.action.operation==='custodyInspect'){const error=custodyInspectionEntryProblem(w,r,a.action);if(error){noteCustodyInspectionFailure(w,r,a.action);return {moving:false,error};}}
  const remembered=a.action.observedTarget;if(remembered&&!(a.action.type==='emergencyCare'&&a.action.operation==='visitHelp')){const p=w.residents.find(p=>p.id===remembered.id);if(p&&coLocated(w,r,p,10)&&(!['talk','offer','accept'].includes(a.action.type)||canApproachSocialTarget(w,r,p)))a.action.observedTarget={id:p.id,at:{...p.at},inside:p.inside,roomAt:p.roomAt?{...p.roomAt}:null,atMinute:w.minute};}const work=actionRoom(w,r,a);if(!work)return {moving:false};
  const {building:b,target,key,group}=work,layout=roomLayout(w,b);
- if(a.action.type==='commons'&&!canReachCommonsTable(w,r,b))return {moving:false,error:'共屋实际室内入口或桌台路线已经阻断，须留在当前位置重新决定'};
+ if(a.action.type==='health'&&['receive','treat'].includes(a.action.operation)){
+  const id=a.action.appointmentId,c=w.health?.appointments.find(v=>v.id===id);
+  if(c?.birthCare&&w.minute<=c.start){
+   const from=r.inside===b.id&&r.roomAt?r.roomAt:layout.entry;
+   const steps=roomPath(layout,from,target)?.length;
+   if(steps!==undefined&&(steps===0||w.minute+steps/Math.max(.01,movementRate(w,r))<c.start))return {moving:true};
+  }
+ }
+ if(a.action.type==='commons'){
+  const access=commonsTableAccess(w,r,b);
+  if(access==='occupied')return {moving:false,error:'共屋登记桌正由别人使用，须等桌台腾出或另作安排',failureCode:'room_slot_contended'};
+  if(access==='unreachable')return {moving:false,error:'共屋入口至登记桌的路线已阻断，须在当前位置重新决定'};
+ }
  if(a.action.type==='sleep'&&!a.action.buildingId){const assignments=w.rooms.beds[b.id]??={};assignments[r.id]=Number(key.slice(4));}
  if(r.inside!==b.id){
   if(r.at.x!==b.door.x||r.at.y!==b.door.y)return {moving:false,error:'对象的室内位置已经改变，须重新寻找实际入口'};
@@ -110,17 +143,20 @@ export function moveInRoom(w:World,r:Resident,dt:number):{moving:boolean;error?:
 export function prepareRoomExit(w:World,r:Resident,checkOnly=false):string|null{
  if(!w.rooms||!r.activity||!r.inside)return null;const work=actionRoom(w,r,r.activity);
  if(work?.building.id===r.inside&&r.activity.path.length===0)return null;
- if(r.activity.path.length===0&&['longCare','health','education','publicDuty','employment','civic','economy'].includes(r.activity.action.type)&&!work&&!(r.activity.action.type==='health'&&r.activity.action.phase==='delivery'&&r.activity.action.evacuationDestination==='safe-ground'))return null;
+ const action=r.activity.action;
+ const outsideBoard=action.type==='civic'&&(action.operation==='reviewTicket'||'creditId' in action&&action.operation!=='deliverReserveCredit');
+ if(r.activity.path.length===0&&['longCare','health','education','publicDuty','employment','civic','economy'].includes(action.type)&&!work&&!outsideBoard&&!(action.type==='health'&&action.phase==='delivery'&&action.evacuationDestination==='safe-ground'))return null;
  if(r.activity.action.type==='socialAppointment'&&r.activity.action.operation!=='attend'&&r.activity.path.length===0)return null;
- if(r.activity.action.type==='pregnancyPreparation'&&r.activity.action.operation!=='attend'&&r.activity.path.length===0)return null;
+ if(r.activity.action.type==='pregnancyPreparation'&&r.activity.action.operation!=='attend'&&r.activity.action.operation!=='bringBabyHome'&&r.activity.path.length===0)return null;
  if(isWaterSupportAction(r.activity.action)&&r.activity.path.length===0)return null;
- if(r.activity.action.type==='waterSupply'&&['load','drink','decant','serveChild'].includes(r.activity.action.operation)&&r.activity.path.length===0)return null;
+ if(r.activity.action.type==='waterSupply'&&['load','drink','drinkCarried','decant','serveChild','serveCarriedChild'].includes(r.activity.action.operation)&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='production'&&['custodyOffer','custodyAccept','custodyReview','custodyObject','custodyEnd'].includes(r.activity.action.operation)&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='culture'&&r.activity.action.operation==='invite'&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='social'&&['interpret','leave'].includes(r.activity.action.operation)&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='household'&&r.activity.action.operation==='notifyGift'&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='funerary'&&r.activity.action.operation==='notify'&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='familyRelocation'&&r.activity.action.operation!=='escort'&&r.activity.action.operation!=='returnChild'&&r.activity.path.length===0)return null;
+ if(r.activity.action.type==='childStay'&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='emergencyCare'&&r.activity.path.length===0){
   const action=r.activity.action;
   const boardWithdrawal=action.operation==='withdrawHelp'&&w.emergencyCare?.helpNotices?.some(n=>n.id===action.noticeId&&n.postedAt!==null);
@@ -129,7 +165,8 @@ export function prepareRoomExit(w:World,r:Resident,checkOnly=false):string|null{
  if(r.activity.action.type==='adoption'&&r.activity.action.operation!=='register'&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='design'&&r.activity.action.operation==='equip'&&r.activity.path.length===0)return null;
  if(r.activity.action.type==='personalFoodGift'&&r.activity.path.length===0&&(!['deliver','return'].includes(r.activity.action.operation)||w.personalFoodGifts?.gifts.find(c=>c.id===(r.activity!.action as Extract<import('../shared/types.js').Action,{giftId:string}>).giftId)?.location.inside===r.inside))return null;
- if(['shareFoodSource','adultPresence','agency','wait','eat','talk','propose','respond','separate','familyConsent','tendChild','care'].includes(r.activity.action.type)&&r.activity.path.length===0)return null;
+ if(r.activity.action.type==='mvpDrink'&&r.activity.path.length===0&&r.inside===MVP_HALL&&hasMvpKitchen(w))return null;
+ if(['shareFoodSource','adultPresence','receptionMail','mealProxy','agency','wait','eat','talk','propose','respond','separate','familyConsent','tendChild','care'].includes(r.activity.action.type)&&r.activity.path.length===0)return null;
  const plan=roomExitPlan(w,r);if('error' in plan)return plan.error;if(checkOnly)return null;
  if(plan.path.length)r.activity.room={buildingId:plan.buildingId,mode:'exit',target:plan.entry,path:plan.path,progress:0};
  else leaveThroughDoor(w,r);

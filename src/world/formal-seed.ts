@@ -1,6 +1,14 @@
+import {seedWildIntake} from './wild-intake.js';
+import {initializeRooms} from './rooms.js';
+import {initializeProduction} from './production.js';
+import {initializeWaterSupply} from './water-supply.js';
+import {initializeFrontierSeasons} from './frontier-seasons.js';
 import type {Building, BuildingKind, ContentDefinition, Relation, Resident, Vec, World} from '../shared/types.js';
 import {emitEvent} from './events.js';
+import {foundingStationHouse} from '../shared/station-house.js';
 import {createFormalGeography,createFrontierGeography} from './formal-geography.js';
+import {createGardenGeography} from './frontier-garden-geography.js';
+import {enableJointTitles} from './joint-titles.js';
 import {foundingHouseholds, type Founder, type HouseholdKind} from './founders.js';
 import {initializeFrontierHazards} from './frontier-hazards.js';
 import {seedFrontierLivelihood} from './frontier-livelihood.js';
@@ -114,13 +122,29 @@ export function createFormalWorld(seed=5401):World {
   return createSettlement(seed,createFormalGeography(seed),false);
 }
 
-export function createFrontierWorld(seed=5401):World {
-  const geography=createFrontierGeography(seed);
-  const world=createSettlement(seed,geography,true);
+export function createPlayableFrontierWorld(seed=5401,id?:string):World {
+ const w=createFrontierWorld(seed,id);
+ w.stationHouse=foundingStationHouse(w.minute);
+ initializeRooms(w);initializeProduction(w);initializeWaterSupply(w);initializeFrontierSeasons(w);seedWildIntake(w);enableJointTitles(w);return w;
+}
+
+export function createFrontierWorld(seed=5401,worldId?:string):World {
+  return createFrontierSettlement(seed,createGardenGeography(seed),worldId??`valley-formal-garden-${seed}`);
+}
+
+/** Historical 640×480 opening used by the old atlas and fixed acceptance protocols. */
+export function createLegacyFrontierWorld(seed=5401,worldId?:string):World {
+  return createFrontierSettlement(seed,createFrontierGeography(seed),worldId);
+}
+
+function createFrontierSettlement(seed:number,geography:ReturnType<typeof createFrontierGeography>&{homeWells?:readonly string[]},worldId?:string):World {
+  const world=createSettlement(seed,geography,true,worldId);
+  const homes=world.buildings.filter(b=>b.kind==='home');
   for(const resident of world.residents){
     resident.knownBuildings.push('frontier-hall');
     if(resident.id==='founder-1-1')resident.knownBuildings.push('frontier-barn');
-    resident.knownResources.push(geography.wellId);
+    const homeIndex=homes.findIndex(home=>home.id===resident.homeId);
+    resident.knownResources.push(geography.homeWells?.[homeIndex]??geography.wellId);
   }
   seedFrontierLivelihood(world,{barnId:'frontier-barn',pasture:geography.pasture,shore:geography.fishingShore,fisherId:'founder-3-2'});
   initializeFrontierHazards(world);
@@ -130,7 +154,7 @@ export function createFrontierWorld(seed=5401):World {
   return world;
 }
 
-function createSettlement(seed:number,geography:ReturnType<typeof createFormalGeography>,frontier:boolean):World {
+function createSettlement(seed:number,geography:ReturnType<typeof createFormalGeography>,frontier:boolean,worldId?:string):World {
   const {homeSites,buildSites,plots} = geography;
   const households=frontier?foundingHouseholds.slice(0,3):foundingHouseholds;
   if (homeSites.length!==households.length || buildSites.length!==homeSites.length || plots.length!==homeSites.length) {
@@ -155,7 +179,7 @@ function createSettlement(seed:number,geography:ReturnType<typeof createFormalGe
     definitions[`building/${site.kind}@1`],site.name,site.id??`commons-${site.kind}-${index+1}`,site.kind,site.at,site.ownerId??'commons',
   ));
   const world:World = {
-    schemaVersion:1,id:frontier?`valley-formal-frontier-${seed}`:`valley-formal-${seed}`,seed,mode:'formal',
+    schemaVersion:1,id:worldId??(frontier?`valley-formal-frontier-${seed}`:`valley-formal-${seed}`),seed,mode:'formal',
     ...(frontier?{scenario:'frontier' as const}:{}),minute:dawn,revision:0,lastWallAt:0,
     clock:{paused:true,reason:'正在等待居民获得首次自主决策机会',realMinutesPerDay:FORMAL_DAY_MINUTES},weather:'sun',
     map:geography.map,resources:geography.resources,buildings:[...homes,...facilities],

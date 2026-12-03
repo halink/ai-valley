@@ -1,4 +1,4 @@
-import type {Building,Item,Resident,Resource,Tile,Vec,World,WorldEvent} from '../shared/types.js';
+import type {Building,Item,Plot,Resident,Resource,Tile,ValleySpiritGuardianScope,Vec,World,WorldEvent} from '../shared/types.js';
 import {itemKeys,itemLabels} from '../shared/items.js';
 import {hasMvpHamlet} from '../shared/mvp-hamlet.js';
 import {roomLayout,roomPath} from '../shared/rooms.js';
@@ -7,10 +7,30 @@ import {mvpResourceItem} from './mvp-resources.js';
 import {mvpThirst} from './mvp-drinking.js';
 import {canObserve} from './knowledge.js';
 import {MVP_CLIMATE_MAX_MINUTE} from './mvp-climate.js';
+import {applySpiritSoilWater} from './mvp-soil.js';
+import {DAY} from './time.js';
+import {ensureValleySpiritBody,residentOutdoorPosition,resolveShrineAt,valleySpiritHomeName} from './valley-spirit-body.js';
+import {storageSiteInUse} from './storage-box.js';
+import {barnFeedStock} from './barn-feed.js';
 
 export type SpiritOrigin='player'|'guardian';
+export const GUARDIAN_SCOPE_KEYS=['health','thirst','hunger','building','ecology'] as const;
+export const GUARDIAN_SCOPE_LABELS:Record<keyof ValleySpiritGuardianScope,string>={
+ health:'健康',thirst:'口渴',hunger:'饥饿',building:'设施',ecology:'生态',
+};
+export const DEFAULT_GUARDIAN_SCOPE:Readonly<ValleySpiritGuardianScope>=Object.freeze({
+ health:true,thirst:true,hunger:true,building:true,ecology:true,
+});
+export function effectiveGuardianScope(scope?:ValleySpiritGuardianScope):ValleySpiritGuardianScope {
+ return scope?{...scope}:{...DEFAULT_GUARDIAN_SCOPE};
+}
+export function guardianScopeSummary(scope?:ValleySpiritGuardianScope):string {
+ const active=effectiveGuardianScope(scope);
+ const names=GUARDIAN_SCOPE_KEYS.filter(k=>active[k]).map(k=>GUARDIAN_SCOPE_LABELS[k]);
+ return names.length?names.join('、'):'无';
+}
 export type ValleySpiritS3Effect=
- |{type:'guardian.set';enabled:boolean}
+ |{type:'guardian.set';enabled:boolean;scope?:ValleySpiritGuardianScope}
  |{type:'clock.pause';paused:boolean}
  |{type:'clock.speed';realMinutesPerDay:number}
  |{type:'clock.advance';minutes:number;pauseAtEnd:boolean}
@@ -23,7 +43,11 @@ export type ValleySpiritS3Effect=
  |{type:'building.remove';targetId:string}
  |{type:'resident.body';targetId:string;field:'health'|'hunger'|'energy'|'thirst';value:number}
  |{type:'resident.relationship';fromId:string;toId:string;field:'affection'|'trust'|'conflict';value:number}
- |{type:'message.deliver';targetId:string;text:string};
+ |{type:'message.deliver';targetId:string;text:string}
+ |{type:'soil.water';targetId:string;amount:number}
+ |{type:'spirit.move';at:Vec;targetId?:string}
+ |{type:'spirit.follow';targetId:string}
+ |{type:'spirit.roam';returnHome:boolean};
 type Value=number|string|boolean|null;
 export interface SpiritS3Detail {before:Value;after:Value;createdResourceId?:string;createdBuildingId?:string}
 interface Changed {detail:SpiritS3Detail;text:string;place:Vec;recipient?:Resident;relationEvidence?:(eventId:string)=>void}
@@ -44,8 +68,17 @@ export const SPIRIT_MANUAL_PAUSE='谷灵暂停世界';
 export const spiritBuildingId=(commandId:string)=>'valley-spirit-building:'+commandId;
 export const spiritResourceId=(commandId:string)=>'valley-spirit-resource:'+commandId;
 
+export function normalizeGuardianScope(v:unknown):ValleySpiritGuardianScope|undefined{
+ if(!exact(v,[...GUARDIAN_SCOPE_KEYS]))return undefined;
+ if(GUARDIAN_SCOPE_KEYS.some(k=>typeof v[k]!=='boolean'))return undefined;
+ return {health:v.health as boolean,thirst:v.thirst as boolean,hunger:v.hunger as boolean,building:v.building as boolean,ecology:v.ecology as boolean};
+}
 export function normalizeS3Effect(v:unknown):ValleySpiritS3Effect|undefined{
  if(exact(v,['type','enabled'])&&v.type==='guardian.set'&&typeof v.enabled==='boolean')return {type:v.type,enabled:v.enabled};
+ if(exact(v,['type','enabled','scope'])&&v.type==='guardian.set'&&typeof v.enabled==='boolean'){
+  const scope=normalizeGuardianScope(v.scope);
+  if(scope)return {type:v.type,enabled:v.enabled,scope};
+ }
  if(exact(v,['type','paused'])&&v.type==='clock.pause'&&typeof v.paused==='boolean')return {type:v.type,paused:v.paused};
  if(exact(v,['type','realMinutesPerDay'])&&v.type==='clock.speed'&&integer(v.realMinutesPerDay,1,1440))return {type:v.type,realMinutesPerDay:v.realMinutesPerDay};
  if(exact(v,['type','minutes','pauseAtEnd'])&&v.type==='clock.advance'&&integer(v.minutes,1,60)&&typeof v.pauseAtEnd==='boolean')return {type:v.type,minutes:v.minutes,pauseAtEnd:v.pauseAtEnd};
@@ -61,6 +94,11 @@ export function normalizeS3Effect(v:unknown):ValleySpiritS3Effect|undefined{
  if(exact(v,['type','fromId','toId','field','value'])&&v.type==='resident.relationship'&&id(v.fromId)&&id(v.toId)&&v.fromId!==v.toId&&relationFields.includes(v.field as typeof relationFields[number])&&integer(v.value,v.field==='conflict'?0:-100,100))
   return {type:v.type,fromId:v.fromId,toId:v.toId,field:v.field as typeof relationFields[number],value:v.value};
  if(exact(v,['type','targetId','text'])&&v.type==='message.deliver'&&id(v.targetId)&&cleanText(v.text,240))return {type:v.type,targetId:v.targetId,text:v.text.trim()};
+ if(exact(v,['type','targetId','amount'])&&v.type==='soil.water'&&id(v.targetId)&&integer(v.amount,1,100))return {type:v.type,targetId:v.targetId,amount:v.amount};
+ if(exact(v,['type','at'])&&v.type==='spirit.move'&&point(v.at))return {type:v.type,at:{...v.at}};
+ if(exact(v,['type','at','targetId'])&&v.type==='spirit.move'&&point(v.at)&&id(v.targetId))return {type:v.type,at:{...v.at},targetId:v.targetId};
+ if(exact(v,['type','targetId'])&&v.type==='spirit.follow'&&id(v.targetId))return {type:v.type,targetId:v.targetId};
+ if(exact(v,['type','returnHome'])&&v.type==='spirit.roam'&&typeof v.returnHome==='boolean')return {type:v.type,returnHome:v.returnHome};
 }
 export const guardianS3Tools=['resident.body','building.repair'] as const;
 function fail(error:string):Outcome{return {error};}
@@ -69,12 +107,13 @@ const live=(r:Resident|undefined):r is Resident=>!!r&&r.status==='alive'&&r.resi
 const uniqueResident=(w:World,id:string)=>w.residents.filter(r=>r.id===id).length===1?w.residents.find(r=>r.id===id):undefined;
 const uniqueResource=(w:World,id:string)=>w.resources.filter(r=>r.id===id).length===1?w.resources.find(r=>r.id===id):undefined;
 const uniqueBuilding=(w:World,id:string)=>w.buildings.filter(r=>r.id===id).length===1?w.buildings.find(r=>r.id===id):undefined;
+const uniquePlot=(w:World,id:string)=>w.plots.filter(p=>p.id===id).length===1?w.plots.find(p=>p.id===id):undefined;
 const same=(a:Vec,b:Vec)=>a.x===b.x&&a.y===b.y;
 const interior=(w:World,p:Vec)=>p.x>0&&p.y>0&&p.x<w.map.width-1&&p.y<w.map.height-1;
 const footprint=(b:Building,p:Vec)=>p.x>=b.at.x&&p.x<b.at.x+b.width&&p.y>=b.at.y&&p.y<b.at.y+b.height;
 const gardenDecoration=(w:World,p:Vec)=>w.map.mvpGarden?.trees.some(t=>same(t.at,p))||!!w.map.mvpGarden?.well&&same(w.map.mvpGarden.well,p);
 const activePoints=(w:World)=>[w.map.entrance,...(w.map.settlement?[w.map.settlement]:[]),...w.buildings.map(b=>b.door),...w.residents.flatMap(r=>[r.at,...(r.activity?[r.activity.target,...r.activity.path]:[]),...(r.plan?.actions.flatMap(a=>a.type==='move'?[a.to]:[])??[])])];
-const safeEmpty=(w:World,p:Vec)=>interior(w,p)&&!activePoints(w).some(a=>same(a,p))&&!w.buildings.some(b=>footprint(b,p))&&!w.plots.some(q=>Math.max(Math.abs(q.at.x-p.x),Math.abs(q.at.y-p.y))<=1)&&
+const safeEmpty=(w:World,p:Vec)=>interior(w,p)&&!same(resolveShrineAt(w),p)&&!activePoints(w).some(a=>same(a,p))&&!w.buildings.some(b=>footprint(b,p))&&!w.plots.some(q=>Math.max(Math.abs(q.at.x-p.x),Math.abs(q.at.y-p.y))<=1)&&
  !w.resources.some(r=>same(r.at,p))&&!w.graves.some(g=>same(g.at,p))&&!gardenDecoration(w,p);
 function preservesAccess(w:World,next:World,removed:Vec[]):boolean{
  const before=reachableTiles(w),after=reachableTiles(next),removedKeys=new Set(removed.map(p=>p.y*w.map.width+p.x));
@@ -94,15 +133,30 @@ function refers(value:unknown,id:string):boolean{
 }
 const s2GiftSource=(w:World,id:string)=>w.events.some(e=>e.valleySpiritEffect?.effect.type==='resource.create'&&'createdResourceId'in e.valleySpiritEffect&&e.valleySpiritEffect.createdResourceId===id);
 
+/** Creation provenance and ownership must be checked by the caller for its own world. */
+export function removeUnusedSpiritBuilding(w:World,b:Building):Outcome{
+  if(barnFeedStock(w,b.id)>0)return fail('此畜舍食槽仍有送达的实际饲料，不能拆除。');
+  if(storageSiteInUse(w,b.id)||w.residents.some(r=>r.inside===b.id||r.homeId===b.id||r.body?.storedAt===b.id||r.activity?.room?.buildingId===b.id||r.activity?.mvpBed?.buildingId===b.id||refers(r.activity?.action,b.id)||refers(r.plan?.actions,b.id)||same(r.at,b.door)||r.activity&&[r.activity.target,...r.activity.path].some(p=>same(p,b.door)))||
+   w.rooms?.claims.some(c=>c.buildingId===b.id)||Object.keys(w.rooms?.beds[b.id]??{}).length||w.estates.some(x=>refers(x,b.id))||
+   [w.civic,w.commons,w.economy,w.industry,w.production,w.employment,w.health,w.education,w.landRights,w.construction].some(v=>refers(v,b.id)))
+   return fail('此建筑仍被居民、真实安排或其他世界状态使用，不能拆除。');
+  w.buildings=w.buildings.filter(v=>v.id!==b.id);
+  return success(w,`谷灵拆除空置的${b.name}，未移动居民或重写他们的历史知识。`,b.id,null,b.at);
+}
+
 /** Apply bounded, canonical S3 changes on an authorized cloned draft. No
  * resident plan, activity, knowledge (except genuinely perceived message),
  * relationship category, or underlying decision is selected by this tool. */
 export function applyS3Effect(w:World,e:ValleySpiritS3Effect,commandId:string,origin:SpiritOrigin):Outcome{
  if(origin==='guardian'&&!guardianS3Tools.includes(e.type as typeof guardianS3Tools[number]))return fail('自主守护未获准执行此类效果。');
  if(e.type==='guardian.set'){
+  if(e.scope&&!GUARDIAN_SCOPE_KEYS.some(k=>e.scope![k]))return fail('自主守护范围至少须保留一项；若无需守护，请关闭自主守护。');
   const before=w.valleySpiritGuard?.enabled??false;
-  w.valleySpiritGuard={...w.valleySpiritGuard,enabled:e.enabled};
-  return success(w,e.enabled?'玩家授权谷灵进行低频自主守护。':'玩家已关闭自主守护，历史干预继续保留。',before,e.enabled);
+  const nextScope=e.scope?{...e.scope}:w.valleySpiritGuard?.scope;
+  if(e.enabled&&nextScope&&!GUARDIAN_SCOPE_KEYS.some(k=>nextScope[k]))return fail('开启自主守护时至少须保留一项守护范围。');
+  w.valleySpiritGuard={...(w.valleySpiritGuard?.lastCheckedAt!==undefined?{lastCheckedAt:w.valleySpiritGuard.lastCheckedAt}:{}),enabled:e.enabled,...(nextScope?{scope:{...nextScope}}:{})};
+  const scopeText=e.scope?`（范围：${guardianScopeSummary(nextScope)}）`:'';
+  return success(w,e.enabled?`玩家授权谷灵进行低频自主守护${scopeText}。`:e.scope?`已更新自主守护范围${scopeText}；当前自主守护仍为关闭状态。`:'玩家已关闭自主守护，历史干预继续保留。',before,e.enabled);
  }
  if(e.type==='clock.pause'){
   const before=!!w.valleySpiritClockPaused;
@@ -213,12 +267,48 @@ export function applyS3Effect(w:World,e:ValleySpiritS3Effect,commandId:string,or
   if(!b||!b.id.startsWith('valley-spirit-building:')||b.ownerId!=='commons'||b.residents.length||
    !w.events.some(v=>v.valleySpiritEffect?.effect.type==='building.create'&&'detail'in v.valleySpiritEffect&&v.valleySpiritEffect.detail.createdBuildingId===b.id))
    return fail('仅可安全拆除谷灵新增的空置公共建筑。');
-  if(w.residents.some(r=>r.inside===b.id||r.homeId===b.id||r.body?.storedAt===b.id||r.activity?.room?.buildingId===b.id||r.activity?.mvpBed?.buildingId===b.id||refers(r.activity?.action,b.id)||refers(r.plan?.actions,b.id)||same(r.at,b.door)||r.activity&&[r.activity.target,...r.activity.path].some(p=>same(p,b.door)))||
-   w.rooms?.claims.some(c=>c.buildingId===b.id)||Object.keys(w.rooms?.beds[b.id]??{}).length||w.estates.some(x=>refers(x,b.id))||
-   [w.civic,w.commons,w.economy,w.industry,w.production,w.employment,w.health,w.education,w.landRights,w.construction].some(v=>refers(v,b.id)))
-   return fail('此建筑仍被居民、真实安排或其他世界状态使用，不能拆除。');
-  w.buildings=w.buildings.filter(v=>v.id!==b.id);
-  return success(w,`谷灵拆除空置的${b.name}，未移动居民或重写他们的历史知识。`,b.id,null,b.at);
+  return removeUnusedSpiritBuilding(w,b);
+ }
+ if(e.type==='soil.water'){
+  const plot=uniquePlot(w,e.targetId);
+  if(!plot)return fail('未找到指定的农田。');
+  if(w.mvpSoil){
+   const {before,after}=applySpiritSoilWater(w,plot.id,e.amount);
+   if(plot.crop&&!plot.crop.mvpCrop)plot.crop.wateredDay=Math.floor(w.minute/DAY);
+   return success(w,`谷灵降下甘露润泽田地(${plot.at.x},${plot.at.y})，土壤水分 ${before.toFixed(1)} → ${after.toFixed(1)}（神力来源，未计作居民浇水）。`,before,after,plot.at);
+  }
+  if(!plot.crop||plot.crop.mvpCrop)return fail('当前世界未启用土壤水分账，仅可润泽已播种的旧制作物田地。');
+  const today=Math.floor(w.minute/DAY),before=plot.crop.wateredDay;
+  plot.crop.wateredDay=today;
+  return success(w,`谷灵降下甘露润泽田地(${plot.at.x},${plot.at.y})，记为神力润田，未计作居民浇水。`,before,today,plot.at);
+ }
+ if(e.type==='spirit.move'){
+  if(!interior(w,e.at))return fail('目标坐标超出山谷范围。');
+  let targetLabel='';
+  if(e.targetId){
+   const r=uniqueResident(w,e.targetId),b=uniqueBuilding(w,e.targetId),s=uniqueResource(w,e.targetId),p=uniquePlot(w,e.targetId);
+   if(!r&&!b&&!s&&!p)return fail('未找到指定的目标对象。');
+   if(r&&!live(r))return fail('该居民当前不在谷内存活状态。');
+   targetLabel=r?r.name+'附近':b?b.name+'门前':p?`田地(${p.at.x},${p.at.y})`:`(${e.at.x},${e.at.y})`;
+  }
+  const body=ensureValleySpiritBody(w);
+  if(!body)return fail('当前世界不支持谷灵化身移动。');
+  const before=`${body.at.x.toFixed(1)},${body.at.y.toFixed(1)}`,after=`${e.at.x},${e.at.y}`;
+  return success(w,`谷灵轻盈飞往${targetLabel||`(${e.at.x},${e.at.y})`}并驻留观察。`,before,after,e.at);
+ }
+ if(e.type==='spirit.follow'){
+  const r=uniqueResident(w,e.targetId);
+  if(!live(r))return fail('仅可跟随谷内存活的居民。');
+  const body=ensureValleySpiritBody(w);
+  if(!body)return fail('当前世界不支持谷灵化身跟随。');
+  const place=residentOutdoorPosition(w,r);
+  return success(w,`谷灵开始轻轻跟随${r.name}，静观其日常而不干涉决定。`,body.focusTargetId,r.id,place);
+ }
+ if(e.type==='spirit.roam'){
+  const body=ensureValleySpiritBody(w);
+  if(!body)return fail('当前世界不支持谷灵化身巡游。');
+  const place=e.returnHome?{...body.shrineAt}:{x:Math.max(1,Math.min(w.map.width-2,Math.round(body.at.x))),y:Math.max(1,Math.min(w.map.height-2,Math.round(body.at.y)))};
+  return success(w,e.returnHome?`谷灵返回${valleySpiritHomeName(w)}静息。`:'谷灵恢复在山谷中自由巡游。',body.mode,e.returnHome?'resting':'roam',place);
  }
  return fail('当前世界不支持该效果。');
 }
@@ -230,7 +320,7 @@ export function validateS3Receipt(w:World,event:WorldEvent,e:ValleySpiritS3Effec
  const extras=e.type==='resource.place'?['createdResourceId']:e.type==='building.create'?['createdBuildingId']:[];
  if(!exact(d,['before','after',...extras]))return false;
  const {before,after}=d;
- if(e.type==='guardian.set')return typeof before==='boolean'&&after===e.enabled&&origin==='player';
+ if(e.type==='guardian.set')return typeof before==='boolean'&&after===e.enabled&&origin==='player'&&!(e.scope&&!GUARDIAN_SCOPE_KEYS.some(k=>e.scope![k]));
  if(e.type==='clock.pause')return typeof before==='boolean'&&after===e.paused;
  if(e.type==='clock.speed')return numeric(before,0.0001,Number.MAX_SAFE_INTEGER)&&after===e.realMinutesPerDay;
  if(e.type==='clock.advance')return (before===null||numeric(before,0,MVP_CLIMATE_MAX_MINUTE))&&after===event.at+e.minutes&&numeric(after,0,MVP_CLIMATE_MAX_MINUTE);
@@ -261,5 +351,15 @@ export function validateS3Receipt(w:World,event:WorldEvent,e:ValleySpiritS3Effec
  if(e.type==='building.remove'){
   return before===e.targetId&&after===null&&!w.buildings.some(b=>b.id===e.targetId);
  }
+ if(e.type==='soil.water'){
+  if(origin!=='player')return false;
+  const plot=uniquePlot(w,e.targetId);
+  if(!plot||!same(plot.at,event.place))return false;
+  if(w.mvpSoil)return numeric(before,0,100)&&numeric(after,0,100)&&after>=before&&after<=Math.min(100,before+e.amount)+0.002;
+  return integer(before,-1,1e9)&&integer(after,0,1e9)&&after===Math.floor(event.at/DAY);
+ }
+ if(e.type==='spirit.move')return origin==='player'&&typeof before==='string'&&after===`${e.at.x},${e.at.y}`&&interior(w,e.at)&&same(event.place,e.at);
+ if(e.type==='spirit.follow')return origin==='player'&&(before===null||typeof before==='string')&&after===e.targetId;
+ if(e.type==='spirit.roam')return origin==='player'&&(before==='roam'||before==='stay'||before==='follow')&&after===(e.returnHome?'resting':'roam');
  return false;
 }

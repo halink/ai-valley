@@ -44,9 +44,12 @@ export function canInspectCommonsFood(w:World,r:Resident,b:Building):boolean {
  const table=roomLayout(w,b).slots.find(s=>s.key==='table')?.at;
  return !!table&&canInspectRoomPoint(w,r,b,table);
 }
-/** The common table keeps its existing exclusive occupancy rule. */
+export function commonsTableAccess(w:World,r:Resident,b:Building):'open'|'occupied'|'unreachable' {
+ const table=roomLayout(w,b).slots.find(s=>s.key==='table')?.at;
+ if(!table||roomApproachCost(w,r,b,table)===null)return 'unreachable';
+ if(w.rooms?.claims.some(c=>c.buildingId===b.id&&c.key==='table'&&c.group!==r.id&&c.people.some(id=>w.residents.some(p=>p.id===id&&p.activity&&p.inside===b.id))))return 'occupied';
+ return 'open';
+}
 export function canReachCommonsTable(w:World,r:Resident,b:Building):boolean {
- const table=roomLayout(w,b).slots.find(s=>s.key==='table')?.at;if(!table)return false;
- if(w.rooms?.claims.some(c=>c.buildingId===b.id&&c.key==='table'&&c.group!==r.id&&c.people.some(id=>w.residents.some(p=>p.id===id&&p.activity&&p.inside===b.id))))return false;
- return roomApproachCost(w,r,b,table)!==null;
+ return commonsTableAccess(w,r,b)==='open';
 }

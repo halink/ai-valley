@@ -4,8 +4,14 @@ const Craft = preload("res://valley_craft.gd")
 const Architecture = preload("res://valley_architecture.gd")
 const Botany = preload("res://valley_botany.gd")
 const RoomArt = preload("res://valley_room_art.gd")
+const FrontierFauna = preload("res://frontier_fauna.gd")
+const FrontierResources = preload("res://frontier_resources.gd")
+const SuzhouGarden = preload("res://suzhou_garden.gd")
+const TempleInterior = preload("res://suzhou_temple_interior.gd")
 const Ground = preload("res://valley_ground.gd")
 const PainterlyResident = preload("res://painterly_resident.gd")
+const SpiritEntity = preload("res://valley_spirit_entity.gd")
+const SpiritVFX = preload("res://valley_spirit_vfx.gd")
 # Read-only presentation: every interactive object is anchored to snapshot data.
 const Snapshot = preload("res://snapshot.gd")
 const Movement = preload("res://completed_movement.gd")
@@ -14,6 +20,7 @@ const LONG_CREEK_BACKDROP = preload("res://art/long-creek-mists-v1.png")
 const MEADOW = preload("res://art/courtyard-meadow-v1.png")
 const GROUND_SHADER = preload("res://art/courtyard_ground.gdshader")
 const SHADOW_SHADER = preload("res://art/courtyard_shadow.gdshader")
+const DISC_SHADER = preload("res://art/spirit_ground_disc.gdshader")
 const TILE_COLORS := {"grass": 0, "path": 1, "water": 2, "soil": 3, "sand": 4, "road": 5, "bridge": 6, "cliff": 7}
 var room_id := ""
 var room_layouts := {}
@@ -24,12 +31,36 @@ var sun: DirectionalLight3D
 var backdrop: TextureRect
 var environment_preview: Dictionary = {}
 var agriculture_observation: Dictionary = {}
+var soil_observation: Dictionary = {}
+var spirit_counsel: Dictionary = {}
 var sky_environment: Environment
 var building_doors := {}
 var plot_positions := {}
 var resource_positions := {}
 var terrain: Node3D
 var actors: Node3D
+var spirit_root: Node3D
+var vfx_root: SpiritVFX
+var spirit_entity: SpiritEntity
+var shrine_node: Node3D
+var shrine_tile := Vector2i(-999, -999)
+var temple_site: Dictionary = {}
+var spirit_selected := false
+var spirit_conversing := false
+var spirit_conversing_target: Variant = null
+var ground_material: ShaderMaterial
+var contact_shadow_material: ShaderMaterial
+var contact_shadow_mesh: PlaneMesh
+var current_world_id := ""
+var world_paused := true
+var world_connected := false
+var map_bounds := Vector2(48.0, 36.0)
+var suzhou_camera := false
+var daylight_level := 1.0
+var weather_condition := "sun"
+var weather_wind := 0.22
+var water_phase := 0.0
+var wind_phase := 0.0
 var focus := Vector3(16, 0, 12)
 var map_key := ""
 var people := {}
@@ -49,13 +80,24 @@ const CAMERA_BOOM := Vector3(23, 32, 31)
 const SNAPSHOT_SECONDS := 2.0
 const WALK_PLAYBACK_SECONDS := SNAPSHOT_SECONDS + 0.25
 const DOORWAY_SECONDS_PER_TILE := 0.35
+const TEMPLE_ROOM_ID := "suzhou-temple"
 
 var craft := Craft.new()
+var suzhou_garden := SuzhouGarden.new(craft)
 var architecture := Architecture.new(craft)
 var plants := Botany.new(craft, CAMERA_BOOM)
 var room_art := RoomArt.new(craft, architecture)
 var room_terrain_key := ""
 var garden_key := 0
+var fauna: FrontierFauna
+var frontier_resources: FrontierResources
+var frontier_source_key := -1
+var frontier_topography := ""
+var frontier_tiles: Array = []
+var frontier_texture: ImageTexture
+var frontier_tile_version := 0
+var frontier_building_key := -1
+var frontier_buildings: Node3D
 
 const DOORWAY_PLAYBACK_SECONDS := .82
 # Replay confirmed travel over the snapshot interval, including partial steps.
@@ -100,6 +142,25 @@ func _process(delta: float) -> void:
 		var caption: Label3D = actor.presentation.get_node("NameCaption")
 		if caption.visible:
 			caption.pixel_size = minf(.012, 25.0 * camera.size / (height * caption.font_size))
+	var active_anim := world_connected and not world_paused
+	if active_anim and room_id.is_empty():
+		water_phase = fposmod(water_phase + maxf(delta, 0.0) * 0.55, TAU * 24.0)
+		wind_phase = fposmod(wind_phase + maxf(delta, 0.0) * (1.25 + weather_wind * 1.45), TAU * 24.0)
+		if ground_material != null and is_instance_valid(ground_material):
+			ground_material.set_shader_parameter("water_phase", water_phase)
+		plants.update_wind(wind_phase, 0.018 + weather_wind * 0.028)
+	var counsel_active := _has_active_counsel()
+	if room_id.is_empty() and spirit_entity != null and is_instance_valid(spirit_entity) and spirit_entity.visible:
+		spirit_entity.set_daylight(daylight_level)
+		spirit_entity.set_counsel_active(counsel_active)
+		spirit_entity.advance(delta, not active_anim, _spirit_focus_world_pos())
+		spirit_entity.update_caption_scale(camera.size, height)
+		if shrine_node != null and is_instance_valid(shrine_node) and shrine_node.visible:
+			shrine_node.update_glow(daylight_level, spirit_entity.spirit_state == "resting" or spirit_entity.guardian_active, spirit_entity.anim_phase, counsel_active)
+	elif room_id.is_empty() and shrine_node != null and is_instance_valid(shrine_node) and shrine_node.visible:
+		shrine_node.update_glow(daylight_level, false, water_phase, counsel_active)
+	if vfx_root != null and is_instance_valid(vfx_root):
+		vfx_root.advance(delta, not active_anim, camera_focus, camera.size, weather_condition, weather_wind, room_id)
 
 func settle_motion() -> void:
 	for id in motions:
@@ -114,11 +175,15 @@ func clear_people() -> void:
 	people.clear()
 	clear_children(residents_root)
 
-static func _walk_points(path: Array) -> Array[Vector3]:
+func _walk_points(path: Array, on_land := false) -> Array[Vector3]:
 	var points: Array[Vector3] = []
 	for at in path:
-		points.append(Vector3(at.x, 0, at.y))
+		var height := _deck_height_at(int(at.x),int(at.y)) if on_land else 0.0
+		points.append(Vector3(at.x, height, at.y))
 	return points
+
+func _deck_height_at(x: int, y: int) -> float:
+	return float(suzhou_garden.deck_heights.get(Vector2i(x,y),0.0))
 
 func _start_walk(id: String, points: Array[Vector3], doorway := false) -> float:
 	if points.size() < 2 or not people.has(id): return 0.0
@@ -174,7 +239,7 @@ func match_follow_view(id: String, size: float) -> void:
 		camera_size = size
 		_settle_camera()
 
-func _travel_position(person: Dictionary, cell: Vector3, world: Dictionary, room: Dictionary) -> Vector3:
+func _travel_position(person: Dictionary, cell: Vector3, world: Dictionary, room: Dictionary, on_land: bool) -> Vector3:
 	var activity: Variant = person.get("activity")
 	if not activity is Dictionary: return cell
 	var route: Variant = activity if room.is_empty() else activity.get("room")
@@ -187,13 +252,14 @@ func _travel_position(person: Dictionary, cell: Vector3, world: Dictionary, room
 		if not Movement.point(at, world): return cell
 	elif not Snapshot.resident_room_position(at, room):
 		return cell
-	var next := Vector3(at.x, 0, at.y)
+	var height := _deck_height_at(int(at.x),int(at.y)) if on_land else 0.0
+	var next := Vector3(at.x, height, at.y)
 	if absf(next.x - cell.x) + absf(next.z - cell.z) != 1.0: return cell
 	return cell.lerp(next, float(progress))
 
-func _show_resident(person: Dictionary, cell: Vector3, world: Dictionary, path: Array, animate: bool, pose_enabled: bool, room: Dictionary = {}) -> void:
+func _show_resident(person: Dictionary, cell: Vector3, world: Dictionary, path: Array, animate: bool, pose_enabled: bool, room: Dictionary = {}, on_land := false) -> void:
 	var id: String = person.id
-	var target := _travel_position(person, cell, world, room)
+	var target := _travel_position(person, cell, world, room, on_land)
 	var actor: PainterlyResident = people.get(id)
 	var created := actor == null
 	if created:
@@ -203,7 +269,7 @@ func _show_resident(person: Dictionary, cell: Vector3, world: Dictionary, path: 
 		_add_resident_caption(actor, person)
 		actor.position = target
 	if created or actor.get_meta("target", target) != target or not path.is_empty():
-		var points := _walk_points(path)
+		var points := _walk_points(path,on_land)
 		var duration := 0.0
 		if animate:
 			if points.is_empty() and not created and actor.get_meta("cell", cell) == cell:
@@ -239,6 +305,18 @@ func _ready() -> void:
 	add_child(residents_root)
 	actors = Node3D.new()
 	add_child(actors)
+	spirit_root = Node3D.new()
+	spirit_root.name = "SpiritRoot"
+	add_child(spirit_root)
+	vfx_root = SpiritVFX.new()
+	add_child(vfx_root)
+	contact_shadow_material = ShaderMaterial.new()
+	contact_shadow_material.shader = DISC_SHADER
+	contact_shadow_material.set_shader_parameter("shadow_color", Color("393f37"))
+	contact_shadow_material.set_shader_parameter("shadow_alpha", 0.25)
+	contact_shadow_material.set_shader_parameter("mist_alpha", 0.0)
+	contact_shadow_mesh = PlaneMesh.new()
+	contact_shadow_mesh.size = Vector2(0.84, 0.84)
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = camera_size
@@ -281,35 +359,77 @@ func update_daylight(world: Dictionary) -> void:
 	var minute = world.get("minute")
 	if not (minute is int or minute is float) or not is_finite(minute) or minute < 0 or minute > 9007199254740991:
 		return
-	if not environment_preview.is_empty() and environment_preview.get("legacyWeather") != true:
-		var level: float = environment_preview.daylightPermille / 1000.0
-		var cloud: float = environment_preview.cloudPermille / 1000.0
-		# Readability exposure is not sunlight or crop energy. No moving particles.
-		sun.light_energy = lerpf(0.29, 0.68, level)
-		sun.light_color = Color("b9c7dd").lerp(Color("fff4e4"), level).lerp(Color("c6d0d4"), cloud * .22)
-		backdrop.modulate = Color("acbbcc").lerp(Color.WHITE, level).lerp(Color("b4bfc2"), cloud * .24)
-		sky_environment.ambient_light_color = Color("a6b5d3").lerp(Color("d8e0d6"), level)
-		sky_environment.ambient_light_energy = lerpf(0.56, 0.51, level)
-		return
 	var hour := fmod(float(minute), 1440.0) / 60.0
 	var elevation := sin((hour - 6.0) / 24.0 * TAU)
-	var daylight := smoothstep(-0.15, 0.35, elevation)
-	var twilight := (1.0 - absf(daylight * 2.0 - 1.0))
+	var time_daylight := smoothstep(-0.15, 0.35, elevation)
+	var twilight := (1.0 - absf(time_daylight * 2.0 - 1.0))
+	if not environment_preview.is_empty() and environment_preview.get("legacyWeather") != true:
+		var level: float = clampf(float(environment_preview.daylightPermille) / 1000.0, 0.0, 1.0)
+		var cloud: float = clampf(float(environment_preview.cloudPermille) / 1000.0, 0.0, 1.0)
+		var cond: String = str(environment_preview.get("condition", "sun"))
+		daylight_level = level
+		weather_condition = cond
+		weather_wind = clampf(float(environment_preview.get("windPermille", 220)) / 1000.0, 0.0, 1.0)
+		var warm_dusk := twilight * (1.0 - cloud * 0.68) * 0.30
+		var rain_factor := 0.85 if cond == "rain" else (0.65 if cond == "mixed" else 0.0)
+		var snow_factor := 0.75 if cond == "snow" else (0.40 if cond == "mixed" else 0.0)
+		# Readability exposure is not sunlight or crop energy.
+		sun.light_energy = lerpf(0.30, 0.70, level) * lerpf(1.0, 0.78, rain_factor)
+		sun.shadow_opacity = lerpf(0.74, 0.44, maxf(cloud * 0.75, rain_factor))
+		var sun_col := Color("b6c6df").lerp(Color("fff4e4"), level).lerp(Color("f4bf92"), warm_dusk)
+		sun_col = sun_col.lerp(Color("bfd0d5"), clampf(cloud * 0.24 + rain_factor * 0.26, 0.0, 0.58))
+		sun_col = sun_col.lerp(Color("e6eef2"), snow_factor * 0.22)
+		sun.light_color = sun_col
+		var bg := Color("a8b8cb").lerp(Color.WHITE, level).lerp(Color("f2dec7"), warm_dusk * 0.95)
+		bg = bg.lerp(Color("a2b7bf"), clampf(cloud * 0.22 + rain_factor * 0.26, 0.0, 0.50))
+		bg = bg.lerp(Color("dfe7ec"), snow_factor * 0.22)
+		backdrop.modulate = bg
+		var amb := Color("a6b5d3").lerp(Color("d8e0d6"), level).lerp(Color("c3cfd1"), rain_factor * 0.28)
+		amb = amb.lerp(Color("d9e3e8"), snow_factor * 0.25)
+		sky_environment.ambient_light_color = amb
+		var amb_energy := lerpf(0.57, 0.52, level)
+		if not room_id.is_empty():
+			amb_energy = maxf(amb_energy, 0.58)
+		sky_environment.ambient_light_energy = amb_energy
+		return
+	daylight_level = time_daylight
+	var is_legacy_rain: bool = (environment_preview.get("legacyWeather") == true and environment_preview.get("condition") == "rain") or (environment_preview.is_empty() and world.get("weather") == "rain")
+	weather_condition = "rain" if is_legacy_rain else "sun"
+	weather_wind = 0.42 if is_legacy_rain else 0.20
 	# Keep the hand-painted scene readable at night; this is not real moonlight.
-	sun.light_energy = lerpf(0.29, 0.68, daylight)
-	sun.light_color = Color("acc2e4").lerp(Color("fff4e4"), daylight).lerp(Color("f5bd91"), twilight * .35)
-	backdrop.modulate = Color("acbbcc").lerp(Color.WHITE, daylight).lerp(Color("f2dfc9"), twilight * .38)
-	sky_environment.ambient_light_color = Color("a6b5d3").lerp(Color("d8e0d6"), daylight)
-	sky_environment.ambient_light_energy = lerpf(0.56, 0.51, daylight)
-	if environment_preview.get("legacyWeather") == true and environment_preview.get("condition") == "rain":
+	sun.light_energy = lerpf(0.29, 0.68, time_daylight)
+	sun.shadow_opacity = 0.48 if is_legacy_rain else 0.74
+	sun.light_color = Color("acc2e4").lerp(Color("fff4e4"), time_daylight).lerp(Color("f5bd91"), twilight * .35)
+	backdrop.modulate = Color("acbbcc").lerp(Color.WHITE, time_daylight).lerp(Color("f2dfc9"), twilight * .38)
+	sky_environment.ambient_light_color = Color("a6b5d3").lerp(Color("d8e0d6"), time_daylight)
+	var base_amb := lerpf(0.56, 0.51, time_daylight)
+	if not room_id.is_empty():
+		base_amb = maxf(base_amb, 0.58)
+	sky_environment.ambient_light_energy = base_amb
+	if is_legacy_rain:
 		# Artistic presentation of the actual legacy rainy state, without
 		# fabricating numeric weather measurements or changing simulation.
-		sun.light_energy *= 0.72
+		sun.light_energy *= 0.74
 		sun.light_color = sun.light_color.lerp(Color("b9cbd0"), 0.42)
 		backdrop.modulate = backdrop.modulate.lerp(Color("9cb2bb"), 0.30)
+		sky_environment.ambient_light_color = sky_environment.ambient_light_color.lerp(Color("bfd0d4"), 0.26)
 
 func position_camera() -> void:
-	camera.position = camera_focus + CAMERA_BOOM
+	if room_id == TEMPLE_ROOM_ID:
+		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		camera.near = .1
+		camera.far = 65.0
+		camera.fov = 62.0
+		camera.position = camera_focus
+		camera.look_at(TempleInterior.ALTAR_LOOK)
+		return
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.near = .05
+	var distance := CAMERA_BOOM.length()
+	if room_id.is_empty() and (map_bounds.x >= 256 or suzhou_camera):
+		distance = maxf(distance,camera.size * 1.65)
+	camera.far = maxf(200.0,distance * 2.2)
+	camera.position = camera_focus + CAMERA_BOOM.normalized() * distance
 	camera.look_at(camera_focus)
 
 func _settle_camera() -> void:
@@ -327,8 +447,18 @@ func _fitted_size() -> float:
 static func _is_long_valley(world: Dictionary) -> bool:
 	return str(world.id).begins_with("godot-mvp-") and world.map.width == 48 and world.map.height == 36
 
+static func _is_frontier(world: Dictionary) -> bool:
+	return (world.get("mode") == "formal" and world.get("scenario") == "frontier") or (world.get("basinObserverView") == true and world.get("mvpBasin") is Dictionary)
+
 func center(world: Dictionary, immediate := false) -> void:
 	if world.is_empty(): return
+	if room_id == TEMPLE_ROOM_ID:
+		fit_view = false
+		focus = TempleInterior.ENTRY_EYE
+		_settle_camera()
+		return
+	var garden: Dictionary = world.map.get("suzhouGarden", {})
+	suzhou_camera = garden.get("version") == 1
 	fit_view = true
 	var extents: Vector3
 	if room_layouts.has(room_id):
@@ -346,22 +476,196 @@ func center(world: Dictionary, immediate := false) -> void:
 	var up := back.cross(right)
 	frame_span = Vector2(extents.dot(right.abs()), extents.dot(up.abs()))
 	camera_size = _fitted_size()
+	if immediate and room_id.is_empty() and _is_frontier(world) and Snapshot.valid_position(world.map.get("settlement")):
+		fit_view = false
+		map_bounds = Vector2(world.map.width,world.map.height)
+		focus = Vector3(world.map.settlement.x,.7,world.map.settlement.y)
+		camera_size = 36
+		if suzhou_camera:
+			# Share the opening frame between the occupied hall and the principal pond.
+			var largest := 0.0
+			var pond_center := focus
+			for area in garden.get("lakeAreas", []):
+				var surface := float(area.width) * float(area.height)
+				if surface > largest:
+					largest = surface
+					pond_center = Vector3(area.x + (area.width-1)*.5, focus.y, area.y + (area.height-1)*.5)
+			focus = focus.lerp(pond_center, .32)
+			camera_size = 29
 	if immediate or not room_id.is_empty(): _settle_camera()
 
+func _clamp_focus(goal: Vector3) -> Vector3:
+	if room_id == TEMPLE_ROOM_ID:
+		return Vector3(clampf(goal.x, TempleInterior.VIEW_MIN.x, TempleInterior.VIEW_MAX.x),
+			TempleInterior.ENTRY_EYE.y, clampf(goal.z, TempleInterior.VIEW_MIN.y, TempleInterior.VIEW_MAX.y))
+	if not room_id.is_empty() and room_layouts.has(room_id):
+		var room: Dictionary = room_layouts[room_id]
+		return Vector3(
+			clampf(goal.x, -2.5, float(room.width) + 1.5),
+			goal.y,
+			clampf(goal.z, -0.5, float(room.height) + 3.5)
+		)
+	var max_x := maxf(map_bounds.x, 8.0)
+	var max_z := maxf(map_bounds.y, 8.0)
+	return Vector3(
+		clampf(goal.x, -4.5, max_x + 3.5),
+		goal.y,
+		clampf(goal.z, -4.5, max_z + 3.5)
+	)
+
 func pan(delta: Vector2) -> void:
+	if room_id == TEMPLE_ROOM_ID:
+		focus = _clamp_focus(focus - Vector3(delta.x, 0.0, delta.y) * .015)
+		return
 	fit_view = false
 	var scale_factor := camera.size / get_viewport().get_visible_rect().size.y
 	var up := Vector3(camera.global_basis.y.x, 0, camera.global_basis.y.z)
 	var offset := (camera.global_basis.x * delta.x + up * delta.y / maxf(up.length_squared(), .2)) * scale_factor
-	camera_focus -= offset
+	camera_focus = _clamp_focus(camera_focus - offset)
 	focus = camera_focus
 	position_camera()
+
+func pan_world_direction(direction: Vector2, delta: float) -> void:
+	if direction.length_squared() <= 0.0001 or delta <= 0.0:
+		return
+	if room_id == TEMPLE_ROOM_ID:
+		focus = _clamp_focus(focus + Vector3(direction.x, 0.0, direction.y) * delta * 3.2)
+		return
+	fit_view = false
+	var input_dir := direction.normalized() if direction.length() > 1.0 else direction
+	var right := Vector3(camera.global_basis.x.x, 0.0, camera.global_basis.x.z).normalized()
+	var up := Vector3(camera.global_basis.y.x, 0.0, camera.global_basis.y.z).normalized()
+	var speed := maxf(camera.size * 0.92, 8.0)
+	var move := (right * input_dir.x - up * input_dir.y) * speed * delta
+	focus = _clamp_focus(focus + move)
+
+func frame_point(x: float, y: float, close := true) -> void:
+	if not is_finite(x) or not is_finite(y):
+		return
+	fit_view = false
+	focus = _clamp_focus(Vector3(x, 0.55, y))
+	if close:
+		camera_size = 12.5
+
+func select_spirit(is_selected: bool) -> void:
+	spirit_selected = is_selected
+	if spirit_entity != null and is_instance_valid(spirit_entity):
+		spirit_entity.set_selected(is_selected)
+
+func focus_spirit() -> bool:
+	if not room_id.is_empty() or spirit_entity == null or not is_instance_valid(spirit_entity) or not spirit_entity.visible or not spirit_entity.has_position:
+		return false
+	focus = _clamp_focus(spirit_entity.focus_anchor())
+	return true
+
+func frame_spirit() -> void:
+	if not focus_spirit():
+		return
+	fit_view = false
+	camera_size = 11.5
+
+func spirit_screen_position() -> Vector2:
+	if not room_id.is_empty() or spirit_entity == null or not is_instance_valid(spirit_entity) or not spirit_entity.visible or not spirit_entity.has_position:
+		return Vector2(-10000, -10000)
+	return camera.unproject_position(spirit_entity.position + Vector3(0.0, spirit_entity.current_hover_y + 0.15, 0.0))
+
+func frame_shrine() -> void:
+	if not room_id.is_empty(): return
+	if not temple_site.is_empty():
+		fit_view = false
+		var hall: Dictionary = temple_site.hall
+		var court: Dictionary = temple_site.court
+		var midpoint_z: float = (hall.y + court.y + court.height - 1.0) * .5
+		focus = _clamp_focus(Vector3(hall.x+(hall.width-1)*.5, 2.5, midpoint_z))
+		var extent := Vector3(maxf(hall.width,court.width)+2, 9.5, court.y+court.height-hall.y+2)
+		var back := CAMERA_BOOM.normalized()
+		var right := Vector3.UP.cross(back).normalized()
+		var up := back.cross(right)
+		var view := get_viewport().get_visible_rect().size
+		var aspect := maxf(1.0, view.x) / maxf(1.0, view.y)
+		camera_size = maxf(extent.dot(up.abs()), extent.dot(right.abs()) / aspect) * 1.10
+	elif is_instance_valid(shrine_node) and shrine_node.visible:
+		fit_view = false
+		focus = _clamp_focus(shrine_node.position + Vector3(0.0, 0.55, 0.0))
+		camera_size = 11.5
+
+func shrine_screen_position() -> Vector2:
+	if room_id.is_empty():
+		var entrance: Variant = temple_site.get("altar")
+		if Snapshot.valid_position(entrance):
+			return camera.unproject_position(Vector3(entrance.x, .3, entrance.y))
+		if is_instance_valid(shrine_node) and shrine_node.visible:
+			return camera.unproject_position(shrine_node.position + Vector3(0.0, 0.68, 0.0))
+	return Vector2(-10000, -10000)
+
+func set_spirit_conversing(active: bool, look_at_world: Variant = null) -> void:
+	spirit_conversing = active
+	spirit_conversing_target = look_at_world if active else null
+	if spirit_entity != null and is_instance_valid(spirit_entity):
+		spirit_entity.set_conversing(active, look_at_world)
+
+func trigger_miracle_vfx(miracle: Dictionary) -> void:
+	if vfx_root == null or not is_instance_valid(vfx_root) or miracle.is_empty():
+		return
+	var fallback := camera_focus
+	if spirit_entity != null and is_instance_valid(spirit_entity) and spirit_entity.has_position:
+		fallback = spirit_entity.position
+	elif shrine_node != null and is_instance_valid(shrine_node):
+		fallback = shrine_node.position
+	vfx_root.spawn_miracle(miracle, fallback)
+
+func trigger_witness_vfx(witness_event: Dictionary) -> void:
+	if vfx_root == null or not is_instance_valid(vfx_root) or witness_event.is_empty():
+		return
+	var mw: Variant = witness_event.get("miracleWitness")
+	var payload: Dictionary = mw if mw is Dictionary else witness_event
+	var event_id := str(witness_event.get("id", payload.get("sourceEventId", "")))
+	if not event_id.is_empty() and vfx_root.has_seen_witness(event_id):
+		return
+	var ids: Variant = payload.get("witnessIds")
+	var positions: Array[Vector3] = []
+	if ids is Array:
+		for raw_id in ids:
+			var rid := str(raw_id)
+			if people.has(rid) and is_instance_valid(people[rid]):
+				positions.append(people[rid].position)
+	if positions.is_empty():
+		if not event_id.is_empty():
+			vfx_root.record_seen_witness(event_id)
+		return
+	vfx_root.spawn_witness(event_id, positions, room_id)
+
+func _has_active_counsel() -> bool:
+	var items: Variant = spirit_counsel.get("items")
+	return items is Array and not items.is_empty()
+
+func _sync_witness_events(world: Dictionary, allow_live_vfx: bool) -> void:
+	if vfx_root == null or not is_instance_valid(vfx_root):
+		return
+	var events: Variant = world.get("events")
+	if not events is Array or events.is_empty():
+		return
+	var start_idx := maxi(0, events.size() - 24)
+	for i in range(start_idx, events.size()):
+		var entry: Variant = events[i]
+		if not entry is Dictionary or not entry.get("miracleWitness") is Dictionary:
+			continue
+		var event_id := str(entry.get("id", ""))
+		if event_id.is_empty() or vfx_root.has_seen_witness(event_id):
+			continue
+		if allow_live_vfx and not world_paused:
+			trigger_witness_vfx(entry)
+		else:
+			vfx_root.record_seen_witness(event_id)
 
 func close_view() -> void:
 	fit_view = false
 	camera_size = 10.5
 
 func zoom(direction: float) -> void:
+	if room_id == TEMPLE_ROOM_ID:
+		focus = _clamp_focus(focus + Vector3(0.0, 0.0, log(direction) * 6.0))
+		return
 	fit_view = false
 	camera_size = clampf(camera_size * direction, 5.0, maxf(100.0, _fitted_size()))
 
@@ -410,6 +714,9 @@ func select_resident(id: String) -> void:
 		var actor: Node3D = people[key]
 		var on_bed: bool = actor.activity_pose == "rest" and actor.bed_pose != null
 		actor.presentation.get_node("Selection").visible = key == id and not on_bed
+		var contact: Node3D = actor.presentation.get_node_or_null("ContactShadow")
+		if contact != null:
+			contact.visible = not on_bed
 		var label: Label3D = actor.presentation.get_node_or_null("NameCaption")
 		if label != null:
 			label.position.y = 3.2 if on_bed else 2.12
@@ -421,60 +728,294 @@ func clear_children(node: Node) -> void:
 		child.queue_free()
 
 func show_world(world: Dictionary, selected: String, continuous := true, paths: Dictionary = {}) -> void:
-	update_daylight(world)
-	if not room_id.is_empty() and (world.get("id", "") != room_world or not room_layouts.has(room_id)):
+	temple_site = world.get("map", {}).get("suzhouGarden", {}).get("temple", {})
+	if not world.is_empty() and _is_frontier(world):
+		if not is_instance_valid(fauna):
+			fauna = FrontierFauna.new()
+			fauna.craft = craft
+			add_child(fauna)
+		fauna.visible = true
+		fauna.update(world,room_id if room_world==world.id else "")
+	elif is_instance_valid(fauna):
+		remove_child(fauna)
+		fauna.queue_free()
+		fauna=null
+	world_connected = not world.is_empty()
+	world_paused = world.is_empty() or not continuous or world.get("clock", {}).get("paused", true)
+	var valid_room := not temple_site.is_empty() if room_id == TEMPLE_ROOM_ID else room_layouts.has(room_id)
+	if not room_id.is_empty() and (world.get("id", "") != room_world or not valid_room):
 		room_id = ""
 		map_key = ""
 		center(world)
-	if not room_id.is_empty():
-		backdrop.texture = MIST_BACKDROP
-		show_room(world, selected, continuous, paths)
-		return
+	sun.visible = room_id != TEMPLE_ROOM_ID
+	update_daylight(world)
 	if world.is_empty():
 		backdrop.texture = MIST_BACKDROP
 		clear_children(terrain)
 		clear_children(actors)
 		clear_people()
+		_clear_spirit()
+		if vfx_root != null: vfx_root.reset_world()
+		ground_material = null
+		current_world_id = ""
+		frontier_tiles = []
+		frontier_texture = null
+		frontier_topography = ""
 		last_revision = -1
 		map_key = ""
 		building_doors.clear()
 		plot_positions.clear()
 		resource_positions.clear()
 		return
-	var key := str(world.id) + ":" + str(world.get("mapRevision", 0)) + ":" + str(hash(world.map)) + ":" + str(hash(world.get("buildings", [])))
+	var world_changed := str(world.id) != current_world_id
+	if world_changed:
+		current_world_id = str(world.id)
+		if not _is_frontier(world):
+			frontier_texture = null
+			frontier_tiles = []
+			frontier_topography = ""
+		clear_people()
+		_clear_spirit()
+		if vfx_root != null: vfx_root.reset_world()
+	_sync_spirit(world, continuous and not world_changed)
+	if not room_id.is_empty():
+		spirit_root.visible = false
+		backdrop.texture = MIST_BACKDROP
+		if room_id == TEMPLE_ROOM_ID:
+			_show_temple_room(world)
+			return
+		show_room(world, selected, continuous, paths)
+		_sync_witness_events(world, continuous and not world_changed)
+		return
+	spirit_root.visible = true
+	map_bounds = Vector2(float(world.map.width), float(world.map.height))
+	var frontier := _is_frontier(world)
+	var drying_walls := {}
+	for project in world.get("designs", {}).get("rackProjects", []):
+		if project is Dictionary and project.get("status") == "installed":
+			drying_walls[str(project.get("buildingId", ""))] = true
+	var construction_sites: Array = []
+	var building_styles: Dictionary = {}
+	if frontier and world.map.get("suzhouGarden", {}).get("version") == 1:
+		construction_sites = architecture.garden_houses.construction_sites(world.get("construction", {}).get("projects", []))
+		building_styles = _suzhou_building_styles(world, construction_sites)
+	var building_signature := hash([_building_visual_signature(world.get("buildings", [])), drying_walls, construction_sites, building_styles])
+	var key: String
+	if frontier:
+		var revision_tag := str(world.get("mapRevision", ""))
+		var topography := str([world.id,world.map.width,world.map.height,revision_tag])
+		if frontier_texture == null or topography != frontier_topography or (revision_tag.is_empty() and not is_same(frontier_tiles,world.map.tiles)):
+			frontier_topography = topography
+			frontier_tiles = world.map.tiles
+			frontier_tile_version += 1
+			var bytes := PackedByteArray()
+			bytes.resize(frontier_tiles.size())
+			for i in range(bytes.size()): bytes[i] = TILE_COLORS.get(frontier_tiles[i],0)
+			frontier_texture = ImageTexture.create_from_image(Image.create_from_data(world.map.width,world.map.height,false,Image.FORMAT_R8,bytes))
+		key = topography + ":" + str(frontier_tile_version)
+	else:
+		key = str(world.id) + ":" + str(world.get("mapRevision", 0)) + ":" + str(hash(world.map)) + ":" + str(building_signature)
 	var reset := key != map_key
 	if reset:
-		clear_people()
+		if world_changed or not room_terrain_key.is_empty():
+			clear_people()
 		room_terrain_key = ""
 		map_key = key
+		ground_material = null
 		clear_children(terrain)
 		backdrop.texture = LONG_CREEK_BACKDROP if _is_long_valley(world) else MIST_BACKDROP
-		build_terrain(world)
-	# The landscape and its props are static across resident-only updates.
+		if frontier:
+			building_doors.clear()
+			frontier_buildings = Node3D.new()
+			terrain.add_child(frontier_buildings)
+			_build_ground(world,Vector2i(world.map.width,world.map.height),Vector3((world.map.width-1)*.5,0,(world.map.height-1)*.5),false,false)
+			suzhou_garden.build(terrain, world.map)
+		else:
+			build_terrain(world)
+	if frontier and (reset or building_signature != frontier_building_key):
+		frontier_building_key = building_signature
+		clear_children(frontier_buildings)
+		building_doors.clear()
+		for building in world.get("buildings", []):
+			var style: Dictionary = building_styles.get(building.get("definition",""),{})
+			building_doors[str(building.id)] = architecture.build(frontier_buildings, building, world.map, drying_walls.has(str(building.id)), style)
+		for site in construction_sites:
+			architecture.garden_houses.build_site(frontier_buildings, site, building_styles.get(site.definition,{}))
+	# The landscape and its props are static across resident-only updates,
+	# while S3 resource/plot/soil/crop changes rebuild cleanly in place.
 	var names: Array = []
 	for person in world.get("residents", []):
 		names.append([person.id, person.get("name", "")])
-	var prop_key := hash([world.get("resources", []), world.get("plots", []),
-		world.get("definitions", {}), names, floorf(float(world.minute) / 1440)])
+	var prop_key := hash([[] if frontier else world.get("resources", []), world.get("plots", []),
+		world.get("definitions", {}), names, floorf(float(world.minute) / 1440),
+		_soil_visual_signature(), _agriculture_visual_signature()])
 	if reset or prop_key != garden_key:
 		garden_key = prop_key
 		clear_children(actors)
 		draw_gardens(world)
-		draw_resources(world)
+		if not frontier: draw_resources(world)
 		craft.batch(actors)
+	if frontier:
+		var source_key := hash(world.get("resources", []))
+		if reset or not is_instance_valid(frontier_resources) or frontier_resources.get_parent() != terrain:
+			frontier_resources = FrontierResources.new()
+			terrain.add_child(frontier_resources)
+			frontier_source_key = -1
+		if source_key != frontier_source_key:
+			frontier_source_key = source_key
+			frontier_resources.configure(craft,world)
+			resource_positions = frontier_resources.positions
+
 	var revision := int(world.get("revision", 0))
 	var pose_enabled: bool = continuous and not world.get("clock", {}).get("paused", true)
-	var animate := pose_enabled and not reset and revision > last_revision
+	var animate := pose_enabled and not world_changed and revision > last_revision
 	if not pose_enabled: settle_motion()
 	last_revision = revision
 	var visible_ids := {}
+	var aboard := {}
+	for trip in world.get("ferries",{}).get("trips",[]):
+		for passenger in trip.get("aboard",[]): aboard[passenger] = true
 	for person in world.get("residents", []):
-		if not Snapshot.visible(person): continue
-		var target := Vector3(person.at.x, 0, person.at.y)
+		if not Snapshot.visible(person) and not (world.get("basinObserverView") == true and person.get("basinObserverPosition") == true): continue
+		var immersed := Snapshot.resident_immersed(world,person.id)
+		var on_land: bool = frontier and not immersed and not aboard.has(person.id)
+		var height := _deck_height_at(int(person.at.x),int(person.at.y)) if on_land else (-.23 if immersed else 0.0)
+		var target := Vector3(person.at.x,height,person.at.y)
 		if target.x < 0 or target.z < 0 or target.x >= world.map.width or target.z >= world.map.height: continue
 		visible_ids[person.id] = true
-		_show_resident(person, target, world, paths.get(person.id, []), animate, pose_enabled)
+		_show_resident(person, target, world, paths.get(person.id, []), animate, pose_enabled,{},on_land)
 	_finish_residents(visible_ids, selected, false)
+	_sync_witness_events(world, continuous and not world_changed)
+
+func _clear_spirit() -> void:
+	spirit_entity = null
+	shrine_node = null
+	shrine_tile = Vector2i(-999, -999)
+	if spirit_root != null:
+		clear_children(spirit_root)
+
+func temple_shelters_spirit(body: Dictionary) -> bool:
+	var entrance: Variant = temple_site.get("altar")
+	var at: Variant = body.get("at")
+	return body.get("state") == "resting" and Snapshot.valid_position(entrance) and Snapshot.valid_position(at) and Vector2(at.x, at.y).distance_to(Vector2(entrance.x, entrance.y)) <= .35
+
+func _sync_spirit(world: Dictionary, allow_live_vfx: bool) -> void:
+	var body: Variant = world.get("valleySpiritBody")
+	if not body is Dictionary:
+		if spirit_entity != null and is_instance_valid(spirit_entity):
+			spirit_entity.visible = false
+		if shrine_node != null and is_instance_valid(shrine_node):
+			shrine_node.visible = false
+		return
+	var guard: Variant = world.get("valleySpiritGuard")
+	var guard_enabled: bool = guard is Dictionary and guard.get("enabled") == true
+
+	# The wayside shrine belongs to older maps. The temple is already built into its map.
+	var s_at: Variant = body.get("shrineAt")
+	if temple_site.is_empty() and Snapshot.valid_position(s_at):
+		var next_tile := Vector2i(roundi(float(s_at.x)), roundi(float(s_at.y)))
+		if shrine_node == null or not is_instance_valid(shrine_node) or shrine_tile != next_tile:
+			if shrine_node != null and is_instance_valid(shrine_node):
+				spirit_root.remove_child(shrine_node)
+				shrine_node.queue_free()
+			var shrine := SpiritEntity.SpiritShrine.new()
+			shrine.build(craft, next_tile, show_place_labels)
+			spirit_root.add_child(shrine)
+			shrine_node = shrine
+			shrine_tile = next_tile
+		shrine_node.visible = true
+	elif is_instance_valid(shrine_node):
+		spirit_root.remove_child(shrine_node)
+		shrine_node.queue_free()
+		shrine_node = null
+		shrine_tile = Vector2i(-999, -999)
+
+	# Embodied Gu Ling entity (glides smoothly across snapshots).
+	if spirit_entity == null or not is_instance_valid(spirit_entity):
+		spirit_entity = SpiritEntity.new()
+		spirit_entity.construct()
+		spirit_entity.set_selected(spirit_selected)
+		spirit_entity.set_conversing(spirit_conversing, spirit_conversing_target)
+		spirit_root.add_child(spirit_entity)
+	spirit_entity.apply_snapshot(body, not allow_live_vfx or not spirit_entity.visible, guard_enabled, temple_site.is_empty())
+	spirit_entity.visible = not temple_shelters_spirit(body)
+
+	# Restrained painterly miracle VFX (once per new eventId, never replayed on connect/pause).
+	var miracle: Variant = body.get("lastMiracle")
+	if miracle is Dictionary:
+		var event_id := str(miracle.get("eventId", ""))
+		if not allow_live_vfx:
+			if vfx_root != null and not event_id.is_empty():
+				vfx_root.record_seen(event_id)
+		elif room_id.is_empty() and not world_paused:
+			trigger_miracle_vfx(miracle)
+		elif vfx_root != null and not event_id.is_empty():
+			vfx_root.record_seen(event_id)
+
+func _spirit_focus_world_pos() -> Variant:
+	if spirit_entity == null or spirit_entity.focus_target_id.is_empty():
+		return null
+	var fid := spirit_entity.focus_target_id
+	if people.has(fid):
+		return people[fid].position
+	if building_doors.has(fid):
+		return building_doors[fid]
+	if plot_positions.has(fid):
+		return plot_positions[fid]
+	if resource_positions.has(fid):
+		return resource_positions[fid]
+	return null
+
+static func _building_visual_signature(buildings: Variant) -> Array:
+	var sig: Array = []
+	if not buildings is Array:
+		return sig
+	for b in buildings:
+		if not b is Dictionary: continue
+		var cond := float(b.get("condition", 100.0))
+		sig.append([b.get("id"), b.get("name"), b.get("kind"), b.get("at"), b.get("width"), b.get("height"), b.get("door"), b.get("definition"), cond < 65.0, cond < 42.0])
+	return sig
+
+func _suzhou_building_styles(world: Dictionary, sites: Array) -> Dictionary:
+	var known := {}
+	var designs: Dictionary = world.get("designs",{})
+	for drawing in designs.get("records",[]):
+		var spec: Dictionary = drawing.get("spec",{})
+		if spec.get("kind") == "building": known[spec.get("definition","")] = spec.get("structure","mixed")
+	var styles := {}
+	var definitions: Dictionary = world.get("definitions",{})
+	for place in world.get("buildings",[]) + sites:
+		var key := str(place.get("definition",""))
+		if styles.has(key): continue
+		var detail: Dictionary = definitions.get(key,{}).get("data",{})
+		styles[key] = {"roof":detail.get("art",{}).get("roof",""),"structure":detail.get("structure",known.get(key,"mixed"))}
+	return styles
+
+func _soil_visual_signature() -> Array:
+	var sig: Array = []
+	if soil_observation.is_empty():
+		return sig
+	var keys := soil_observation.keys()
+	keys.sort()
+	for k in keys:
+		var entry: Variant = soil_observation[k]
+		if not entry is Dictionary: continue
+		var paw := float(entry.get("paw", 0.0))
+		var spirit_w := float(entry.get("spiritWater", 0.0))
+		sig.append([k, paw >= 60.0, roundi(paw / 10.0), spirit_w > 0.0])
+	return sig
+
+func _agriculture_visual_signature() -> Array:
+	var sig: Array = []
+	if agriculture_observation.is_empty():
+		return sig
+	var keys := agriculture_observation.keys()
+	keys.sort()
+	for k in keys:
+		var entry: Variant = agriculture_observation[k]
+		if not entry is Dictionary: continue
+		sig.append([k, entry.get("kind", ""), entry.get("cultivar", ""), entry.get("mature", false), roundi(float(entry.get("progressPermille", 0)) / 40.0)])
+	return sig
 
 # Optional detailed annotations, off by default so scenery reads as a place.
 func set_place_labels(enabled: bool) -> void:
@@ -504,6 +1045,13 @@ func create_person(person: Dictionary) -> PainterlyResident:
 	var selection := craft.mesh(actor.presentation, ring, Vector3(0, .036, 0), craft.mat("e8c57f"))
 	selection.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	selection.name = "Selection"
+	var contact := MeshInstance3D.new()
+	contact.name = "ContactShadow"
+	contact.mesh = contact_shadow_mesh
+	contact.position = Vector3(0.0, 0.024, 0.0)
+	contact.material_override = contact_shadow_material
+	contact.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	actor.presentation.add_child(contact)
 	return actor
 
 func build_terrain(world: Dictionary) -> void:
@@ -526,26 +1074,35 @@ func build_terrain(world: Dictionary) -> void:
 
 func _build_ground(world: Dictionary, dimensions: Vector2i, center: Vector3, hamlet: bool, long_valley: bool) -> void:
 	var map: Dictionary = world.map
-	var tile_image := Image.create_empty(dimensions.x, dimensions.y, false, Image.FORMAT_R8)
-	var wash_image := Image.create_empty(dimensions.x, dimensions.y, false, Image.FORMAT_RGBA8) if hamlet else null
-	for y in range(dimensions.y):
+	var frontier := _is_frontier(world)
+	var garden: bool = map.get("suzhouGarden", {}).get("version") == 1
+	var tile_image := Image.create_empty(dimensions.x, dimensions.y, false, Image.FORMAT_R8) if not frontier else null
+	var wash_image := Image.create_empty(dimensions.x, dimensions.y, false, Image.FORMAT_RGBA8) if hamlet or garden else null
+	var water_crossings := {}
+	if garden:
+		for feature in map.suzhouGarden.get("features", []):
+			if feature.kind == "garden_bridge": water_crossings[Vector2i(feature.at.x, feature.at.y)] = true
+	for y in range(dimensions.y if not frontier or garden else 0):
 		for x in range(dimensions.x):
 			var index: int = TILE_COLORS.get(map.tiles[y * dimensions.x + x], 0)
 			# The two river mouths reach the edge of the diorama. The grid's rim remains closed.
 			if long_valley and y in [0, dimensions.y - 1]:
 				var inner := clampi(y, 1, dimensions.y - 2)
 				if map.tiles[inner * dimensions.x + x] == "water": index = TILE_COLORS.water
-			tile_image.set_pixel(x, y, Color(index / 255.0, 0, 0))
+			if tile_image != null: tile_image.set_pixel(x, y, Color(index / 255.0, 0, 0))
 			if wash_image != null:
-				var water := index == 2 or (long_valley and index == 6)
+				var water := index == 2 or (index == 6 and (long_valley or water_crossings.has(Vector2i(x,y))))
 				wash_image.set_pixel(x, y, Color(float(index in [1,5]), float(index == 5), float(water), float(index == 4)))
 	var paint := ShaderMaterial.new()
 	paint.shader = GROUND_SHADER
-	paint.set_shader_parameter("tile_map", ImageTexture.create_from_image(tile_image))
+	paint.set_shader_parameter("tile_map", frontier_texture if frontier else ImageTexture.create_from_image(tile_image))
 	paint.set_shader_parameter("meadow", MEADOW)
 	paint.set_shader_parameter("map_size", Vector2(dimensions))
 	paint.set_shader_parameter("hamlet", hamlet)
 	paint.set_shader_parameter("long_valley", long_valley)
+	paint.set_shader_parameter("suzhou_garden", garden)
+	paint.set_shader_parameter("water_phase", water_phase)
+	ground_material = paint
 	if not Snapshot.garden_layout(map).is_empty():
 		var beds: Array[Vector2] = []
 		for plot in world.get("plots", []):
@@ -579,16 +1136,21 @@ func _build_ground(world: Dictionary, dimensions: Vector2i, center: Vector3, ham
 # physics bodies/step lag: playback, rotations and camera changes apply now.
 # Labels and the selection ring are annotations, not pick/occlusion surfaces.
 func pick(screen: Vector2) -> Dictionary:
+	if room_id == TEMPLE_ROOM_ID: return {}
 	var origin := camera.project_ray_origin(screen)
 	var direction := camera.project_ray_normal(screen)
 	var nearest := camera.far
 	var result := {}
 	var pending: Array[Node] = [terrain, actors, residents_root]
+	if is_instance_valid(fauna): pending.append(fauna)
+	if room_id.is_empty() and spirit_root != null:
+		pending.append(spirit_root)
 	while not pending.is_empty():
 		var node: Node = pending.pop_back()
 		if node is Node3D and not node.is_visible_in_tree(): continue
+		if node.name in ["Selection", "PaperShadow", "GroundHalo", "ContactShadow"]: continue
 		pending.append_array(node.get_children())
-		if not node is MeshInstance3D or node.name in ["Selection", "PaperShadow"]: continue
+		if not node is MeshInstance3D: continue
 		var item := node as MeshInstance3D
 		if item.mesh == null: continue
 		var inverse := item.global_transform.affine_inverse()
@@ -608,6 +1170,18 @@ func pick(screen: Vector2) -> Dictionary:
 		result = {}
 		var owner_node: Node = item
 		while owner_node != self:
+			if owner_node.has_meta("spirit_id") and room_id.is_empty():
+				result = {"spirit": owner_node.get_meta("spirit_id")}
+				break
+			if owner_node.has_meta("temple_entry_id") and room_id.is_empty():
+				result = {"temple_entry": owner_node.get_meta("temple_entry_id")}
+				break
+			if owner_node.has_meta("shrine_id") and room_id.is_empty():
+				result = {"shrine": owner_node.get_meta("shrine_id")}
+				break
+			if owner_node.has_meta("fauna_id"):
+				result = {"fauna":owner_node.get_meta("fauna_id")}
+				break
 			if owner_node.has_meta("resident_id"):
 				result = {"resident": owner_node.get_meta("resident_id")}
 				break
@@ -622,11 +1196,20 @@ func pick(screen: Vector2) -> Dictionary:
 				result = {"resource": owner_node.get_meta("resource_id")}
 				break
 			owner_node = owner_node.get_parent()
+		if result.is_empty() and room_id.is_empty() and point.y <= .35 and not temple_site.is_empty():
+			var court: Dictionary = temple_site.court
+			var court_bounds := Rect2(court.x - .5, court.y - .5, court.width, court.height)
+			if court_bounds.has_point(Vector2(point.x, point.z)):
+				result = {"shrine": "valley-spirit-shrine"}
+	if room_id.is_empty() and is_instance_valid(frontier_resources) and frontier_resources.get_parent() == terrain:
+		var resource_hit := frontier_resources.pick(origin,direction,nearest)
+		if not resource_hit.is_empty(): return resource_hit
 	return result
 
 # Cutaway presentation in room coordinates, not an outdoor footprint or teleport.
 func enter_room(world: Dictionary, id: String) -> bool:
-	if not room_layouts.has(id): return false
+	var can_enter := not temple_site.is_empty() if id == TEMPLE_ROOM_ID else room_layouts.has(id)
+	if not can_enter: return false
 	if room_id.is_empty():
 		outdoor_focus = focus
 		outdoor_size = camera_size
@@ -654,26 +1237,41 @@ func leave_room(world: Dictionary) -> void:
 	if fit_view: camera_size = _fitted_size()
 	_settle_camera()
 
+func _show_temple_room(world: Dictionary) -> void:
+	if is_instance_valid(fauna): fauna.visible = false
+	sky_environment.ambient_light_color = Color("dfccb6")
+	sky_environment.ambient_light_energy = .38
+	var key := str(world.id) + ":" + TEMPLE_ROOM_ID
+	if room_terrain_key == key: return
+	room_terrain_key = key
+	clear_people()
+	clear_children(actors)
+	clear_children(terrain)
+	TempleInterior.new(craft).build(terrain)
+
 func show_room(world: Dictionary, selected: String, continuous := true, paths: Dictionary = {}) -> void:
 	map_key = ""
 	var room: Dictionary = room_layouts[room_id]
 	var shared := false
+	var garden_kind := ""
 	for building in world.get("buildings", []):
 		if building.get("id") == room_id:
 			shared = building.get("kind") == "lodge"
+			if world.map.get("suzhouGarden", {}).get("version") == 1: garden_kind = str(building.kind)
 			break
 	var dining: bool = world.get("mvpRooms", {}).get("version", 0) == 1
-	var key := str([world.id, room_id, hash(room), shared, dining])
+	var key := str([world.id, room_id, hash(room), shared, dining, garden_kind])
 	var reset := key != room_terrain_key
 	if reset:
 		clear_people()
 		room_terrain_key = key
 		clear_children(terrain)
-		room_art.build(terrain, room, shared, dining)
+		room_art.build(terrain, room, shared, dining, garden_kind)
 	clear_children(actors)
 	room_art.paint_cooking(actors, world, room, room_id)
 	room_art.paint_seeds(actors, world, room, room_id)
 	room_art.paint_pantry(actors, world, room, room_id)
+	room_art.paint_woodcraft(actors, world, room, room_id)
 	var revision := int(world.revision)
 	var pose_enabled: bool = continuous and not world.clock.paused
 	var animate := pose_enabled and not reset and revision > last_revision
@@ -723,10 +1321,14 @@ func draw_gardens(world: Dictionary) -> void:
 	plot_positions.clear()
 	var planned := not Snapshot.garden_layout(world.map).is_empty()
 	for plot in world.get("plots", []):
-		if not str(plot.id).begins_with("mvp-garden-"): continue
+		if not _is_frontier(world) and not str(plot.id).begins_with("mvp-garden-"): continue
 		var at := Vector3(plot.at.x,0,plot.at.y)
 		var crop: Variant = plot.get("crop")
 		var wet: bool = crop is Dictionary and crop.get("wateredDay",-1) == floorf(float(world.minute)/1440.0)
+		var soil_obs: Dictionary = soil_observation.get(str(plot.id), {})
+		if soil_obs.has("paw") and float(soil_obs.paw) >= 60.0:
+			wet = true
+		var spirit_blessed: bool = float(soil_obs.get("spiritWater", 0.0)) > 0.0
 		var status := "空田"
 		var growth := -1.0
 		var cultivar := ""
@@ -747,7 +1349,12 @@ func draw_gardens(world: Dictionary) -> void:
 		var bed := Node3D.new()
 		bed.set_meta("plot_id", str(plot.id))
 		actors.add_child(bed)
-		plants.garden(bed, at, wet, growth, planned, cultivar)
+		var local_at := at
+		if _is_frontier(world):
+			bed.position = at
+			bed.scale = Vector3(.47,1,.47)
+			local_at = Vector3.ZERO
+		plants.garden(bed, local_at, wet, growth, planned, cultivar, spirit_blessed)
 		craft.batch(bed)
 		plot_positions[str(plot.id)] = at
 		var owner := ""
@@ -755,7 +1362,7 @@ func draw_gardens(world: Dictionary) -> void:
 			if person.id == plot.ownerId: owner = str(person.name)
 		var label := Label3D.new()
 		label.font = Art.hand()
-		label.text = owner+"的田\n"+status.replace(" · ", "\n")
+		label.text = str(plot.get("landName",owner+"的田"))+"\n"+status.replace(" · ", "\n")
 		label.position = at+Vector3(0,.18,1.55)
 		style_caption(label, true)
 		actors.add_child(label)
@@ -783,7 +1390,7 @@ func draw_resources(world: Dictionary) -> void:
 			"bush":
 				if resource.get("foodItem") == "fruit": plants.fruit_shrub(source, at, float(resource.amount))
 				else: plants.berry_bush(source, at, float(resource.amount))
-			"tree": plants.resource_tree(source, at, float(resource.amount))
+			"tree": plants.resource_tree(source, at, float(resource.amount), float(resource.get("max", 12)))
 			"rock": plants.resource_rock(source, at, float(resource.amount))
 			_: craft.stone(source, at + Vector3.UP * .171, Vector3(.55, .42, .50), craft.mat("a7a397"), int(at.x + at.z))
 		craft.batch(source)

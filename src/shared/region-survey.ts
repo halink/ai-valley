@@ -6,6 +6,7 @@ export type RegionSurveyAction={type:'regionSurvey'}&(
  |{operation:'vote';surveyId:string;accept:boolean}
  |{operation:'open';surveyId:string;toolId:string});
 export interface RegionSurvey {
+ terrain?:'woodland'|'rockledge'|'backwater';
  id:string;applicantId:string;edge:RegionEdge;at:Vec;access:Vec;mapWidth:number;mapHeight:number;
  boardId:string;boardDoor:Vec;boardName:string;surveyedAt:number;postedAt:number|null;noticeUntil:number|null;closesAt:number|null;expiresAt:number;
  status:'surveyed'|'notice'|'voting'|'approved'|'opened'|'objected'|'rejected'|'expired'|'cancelled';

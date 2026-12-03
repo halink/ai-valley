@@ -1,3 +1,17 @@
+import {notePersonalMeal} from './nutrition-at-birth.js';
+import {advanceRecoveries,recoveryMeal,recoverySleep,recoverySleepReason} from './postpartum.js';
+import {advanceWildIntake,completeWildIntake,wildIntakeTarget} from './wild-intake.js';
+import {completeStationTransfer,transferTarget} from './station-transfer.js';
+import {graveTreeMark,treeMarksFor,workTreeRite} from './tree-burial.js';
+import {canSowField,noteLeasedFieldFact} from '../shared/parcel-leases.js';
+import {recordDish,eatenDish,exchangeDishes,dishOriginText} from './dish.js';
+import {advanceFrontierSeasons,addFrontierIrrigation,fieldCultivar,noteFrontierLandChange} from './frontier-seasons.js';
+import {basinDeedReason} from './basin-deeds.js';
+import {familyCabinTarget,handleFamilyCabin,advanceCabinAgreement} from './basin-household.js';
+import {advanceBasinHome,basinHomeReason,startBasinHome} from './basin-home.js';
+import {advanceBasinFarm,basinFarmReason,startBasinFarm} from './basin-farm.js';
+import {quarryTarget,makeQuarryHammer,startQuarry,advanceQuarry} from './basin-quarry.js';
+import {basinWoodReason,startBasinTrip,advanceBasinTrip} from './basin-wood.js';
 import {noteNativeShelterEntry,prepareNativeShelterEntry} from './mvp-native-shelter-entry.js';
 import {noteAgedGroundApproachEdge,noteAgedGroundApproachHazardStop,noteDeclinedAgedGroundRacePickup,stopAgedGroundApproach,stopAgedGroundApproachOnEdge,supersedeAgedGroundApproachAfterPickup} from './mvp-native-aged-ground-approach.js';
 import {AGED_DINING_INVALID,AGED_EAT_INVALID,canRunMvpNativeAgedEat,completeMvpNativeAgedEat,workMvpNativeAgedEat,noteDisposableAgedDiningSeatDecline} from './mvp-aged-fruit-native-eat.js';
@@ -13,9 +27,11 @@ import {minuteToClimateUs} from './mvp-climate.js';
 import {validateMvpClimate,advanceMvpClimate} from './mvp-climate-state.js';
 import {advanceSpiritLegacyWeather,naturalLegacyWeather,nextSpiritWeatherBoundary,spiritLegacyRainDuringDay,spiritWeatherWindows} from './valley-spirit-weather.js';
 import {advanceMvpResources,mvpResourceItem,noteMvpFruitGather} from './mvp-resources.js';
-import {isMvpSeedAction,mvpSeedReason,mvpSeedPlace,completeMvpSeed} from './mvp-seeds.js';
-import {hasMvpKitchen,isMvpKitchenAction,mvpKitchenReason,mvpKitchenPlace,mvpCookYield,validMvpIngredients,completeMvpKitchen} from './mvp-pantry.js';
-import {mvpSleepProblem,mvpDiningPlace} from './mvp-rooms.js';
+import {isMvpSeedAction,mvpSeedActionReason,mvpSeedReason,mvpSeedDuration,mvpSeedPlace,completeMvpSeed} from './mvp-seeds.js';
+import {captureHallKnowledge} from './mvp-hall-knowledge.js';
+import {hasMvpKitchen,isMvpKitchenAction,mvpKitchenActionReason,mvpKitchenReason,mvpKitchenDuration,mvpKitchenPlace,validMvpIngredients,validMvpDishName,completeMvpKitchen,captureMvpPantryKnowledge,hasMvpStoveWork,mvpStoveFact,mvpDishName} from './mvp-pantry.js';
+import {mvpWoodcraftActionReason,mvpWoodcraftDuration,mvpWoodcraftPlace,mvpWoodcraftReason,completeMvpWoodcraft} from './mvp-woodcraft.js';
+import {mvpSleepProblem,mvpDiningPlace,mvpHallDiningPlace,atMvpDiningPlace} from './mvp-rooms.js';
 import {hasMvpHamlet,MVP_HALL} from '../shared/mvp-hamlet.js';
 import {advanceMvpThirst,mvpThirst,mvpDrinkReason,completeMvpDrink} from './mvp-drinking.js';
 import {recordCompletedMovement} from './completed-movement.js';
@@ -32,8 +48,13 @@ import {canInspectSpring,canContactSpring,springApproachPath} from './spring-obs
 import {berryApproachPath,canInspectBerry,canContactBerry} from './berry-observation.js';
 import {initializePersonalFoodGifts,advancePersonalFoodGifts,personalFoodGiftTarget,personalFoodGiftTravelReason,personalFoodGiftWork,completePersonalFoodGift,personalFoodGiftReceiptId,personalFoodGiftReason} from './personal-food-gifts.js';
 import {isPersonalFoodGiftStop} from '../shared/personal-food-gifts.js';
+import {infantEstateTarget,completeInfantEstate} from './infant-estate.js';
+import {childStayTarget,completeChildStay,childStayTravelError} from './temporary-child-stay.js';
+import {receptionTarget,completeReceptionMail} from './reception-letter.js';
+import {advanceMealProxies,completeMealProxy,mealProxyReason} from './meal-proxy.js';
 import {initializeAdultPresence,advanceAdultPresence,adultPresenceTarget,adultPresenceReason,adultPresenceWork,completeAdultPresence} from './adult-presence.js';
-import {isRescueDecision,isRescueWithdrawal} from '../shared/health.js';
+import {isFerryStabilization,isRescueDecision,isRescueWithdrawal} from '../shared/health.js';
+import {moveAccompaniedGuest,guestCarryError} from './commons.js';
 import {advanceVisitorJourneyNeeds} from './visitor-journey.js';
 import {isLastWishWithdrawal} from '../shared/last-wishes.js';
 import {lastWishTarget,completeLastWish,burialWishReason,knownLastWish} from './last-wishes.js';
@@ -42,6 +63,7 @@ import {isPregnancyWithdrawal} from '../shared/pregnancy-preparation.js';
 import {initializeRegionSurveys,advanceRegionSurveys,regionSurveyTarget,regionSurveyReason,completeRegionSurvey} from './region-survey.js';
 import {disasterContains} from '../shared/frontier-hazards.js';
 import {isWaterSupportWithdrawal} from '../shared/water-support.js';
+import {waterRecoveryChoice} from './water-support.js';
 import {initializeWaterSupply,waterSupplyTarget,waterSupplyWorkReason,completeWaterSupply,waterReceiptId} from './water-supply.js';
 import {initializeLandRights,advanceLandRights,landRightsTarget,completeLandRights} from './land-rights.js';
 import {advanceBusinessRelocations,businessRelocationTarget,completeBusinessRelocation} from './business-relocation.js';
@@ -50,6 +72,7 @@ import {advancePremises,premisesTarget,completePremises} from './premises.js';
 import {initializeEmergencyCare,advanceEmergencyCare,emergencyCareTarget,completeEmergencyCare} from './emergency-care.js';
 import {advanceVisitorAidNeeds} from './visitor-aid.js';
 import {initializeOutsideAid,advanceOutsideAid,outsideAidTarget,completeOutsideAid} from './outside-aid.js';
+import {townCareReason,completeTownCare} from './town-guardian-handoff.js';
 import {initializeFamilyRelocation,familyRelocationTarget,completeFamilyRelocation,advanceFamilyRelocation,syncFamilyEscorts,familyEscortContinues,familyRelocationReason} from './family-relocation.js';
 import {travellingFamily,familyPassenger} from '../shared/family-relocation.js';
 import {observeGateDirections} from './visitor-guidance.js';
@@ -59,9 +82,10 @@ import {copyForSimulation} from './simulation-copy.js';
 import {endDecisionProtection,needHealthDrain,noteSurvivalRelief,protectedNeedMinutes,recordProtectionLoss,settleDecisionProtection,SURVIVAL_FORECAST_MINUTES} from './decision-protection.js';
 import {cropYieldAt,recordFieldHarvest} from './frontier-nutrients.js';
 import {aboardFerry,ferryTarget,completeFerry,workFerry,initializeFerries,advanceFerries,learnDocks} from './ferry.js';
+import {advanceWaterRescue,completeWaterRescue,immersed,waterRescueReason,waterRescueTarget} from './water-rescue.js';
 import {buildingMigrationTarget,completeBuildingMigration,workBuildingMigration,advanceBuildingMigrations} from './building-migration.js';
 import {promiseTarget,completePromise} from './known-promises.js';
-import {initializePhysiology,physiology} from './physiology.js';
+import {initializePhysiology,ordinaryMvpPhysiology,physiology} from './physiology.js';
 import {routeFood} from './food-routes.js';
 import {initializeCulture,advanceCulture,cultureTarget,cultureWorkError,completeCulture} from './culture.js';
 import {initializeSocial,advanceSocial,socialTarget,completeSocial} from './social-life.js';
@@ -74,10 +98,12 @@ import {initializeFunerary,advanceFunerary,funeraryTarget,completeFunerary,known
 import {reserveBody,bodyPickup,syncBodies} from './bodies.js';
 import {initializeLongCare,advanceLongCare,longCareTarget,longCareWorkError,completeLongCare} from './long-care.js';
 import {residentBed,sleepBuilding,cookingBuilding,mvpShelterRoom} from '../shared/rooms.js';
-import {syncMedicalTransport,transportContinues,passenger,noteGroundTransportStep,expressiveTransportChoice} from './medical-transport.js';
+import {syncMedicalTransport,transportContinues,passenger,noteGroundTransportStep,expressiveTransportChoice,reconcileFerryStabilizationKits} from './medical-transport.js';
 import {coLocated} from './proximity.js';
 import {canApproachSocialTarget,canContactSocialTarget,socialApproachPath} from './social-observation.js';
-import {initializeHealth,advanceHealth,healthTarget,healthReason,healthWorkError,completeHealth,movementRate} from './health.js';
+import {isClinicStop} from './birth-care.js';
+import {stopClinicAttendance,initializeHealth,advanceHealth,healthTarget,healthReason,healthWorkError,completeHealth,movementRate} from './health.js';
+import {evacuationEdge,evacuationReason,recordAnimalEscape} from './livestock-evacuation.js';
 import {syncAnimalTransport} from './industry.js';
 import {advanceFood,initializeFood,foodTransaction,foodValue} from './food.js';
 import {captureDirectEating,recordDirectEating,foodFlowInputs,recordFoodFlow,finishFoodFlowAction,type DirectEatingObservation} from './food-consumption-evidence.js';
@@ -86,19 +112,24 @@ import {initializeIndustry,advanceIndustry,industryTarget,industryWorkError,comp
 import {itemLabels,goods} from '../shared/items.js';
 import {initializeEducation,advanceEducation,educationTarget,educationWorkError,completeEducation,educationConflict} from './education.js';
 import type {Action, Activity, Building, BuildingKind, Inventory, Plan, Resident, Vec, World} from '../shared/types.js';
+import {recordActionPhase,noteActivityProgress,closeReleasedActivities} from './activity-trace.js';
 import {emitEvent,emitLedgerEvent} from './events.js';
 import {canRestoreSolidResource,distance,findPath,same,walkable} from './navigation.js';
+import {bridgeEntries,bridgeReportReason,completeBridgeReport,findResidentPath,observeBridges} from './bridge-knowledge.js';
 import {visibleStreetDirectory} from './street-directory.js';
 import {advanceLife,recordDeath} from './life.js';
 import {careActionReason,isBasicCareWithdrawal,executeSocialAction} from './social.js';
 import {careSelfWithdrawal,careExpressionWait} from './care-withdrawal.js';
 import {ageAllowsAction,familyCareRoute} from './family.js';
+import {completeStationHome,stationTarget,stationCarryProblem} from './station-house.js';
+import {partitionSurveyGround} from './land-partitions.js';
 import {advanceMigration} from './migration.js';
 import {advancePublicDuties,completeDuty,dutyTarget,dutyWorkError,publicKitchenReason} from './public-duties.js';
 import {ensureCensus} from '../shared/demography.js';
 import {initializeEconomy,advanceEconomy,economyTarget,completeEconomy} from './economy.js';
 import {initializeCivic,advanceCivic,civicTarget,completeCivic,civicWorkError} from './civic.js';
 import {initializeProduction,advanceProduction,productionTarget,completeProduction,productionParcels} from './production.js';
+import {cancelFieldFoodPlan,isFieldFoodCancellation} from './field-food-plan.js';
 import {initializeEmployment,advanceEmployment,employmentTarget,employmentWorkError,completeEmployment,employmentKitchenReason} from './employment.js';
 import {initializeForeignTrade,advanceForeignTrade,foreignReason,foreignTarget,completeForeignTrade} from './foreign-trade.js';
 import {initializeConstruction,advanceConstruction,constructionTarget,constructionWorkError,completeConstruction} from './construction.js';
@@ -113,19 +144,55 @@ const buildingNames:Record<BuildingKind,string>={home:'木屋',lodge:'会馆',wo
 const has=(inventory:Inventory,cost:Inventory,multiplier=1)=>Object.entries(cost).every(([k,v])=>(inventory[k as keyof Inventory]??0)>=(v??0)*multiplier);
 function transfer(from:Inventory,to:Inventory,cost:Inventory){for(const [k,v]of Object.entries(cost)){const item=k as keyof Inventory;from[item]=(from[item]??0)-v;to[item]=(to[item]??0)+v;}}
 function consume(inventory:Inventory,cost:Inventory,multiplier=1){for(const [k,v]of Object.entries(cost)){const item=k as keyof Inventory;inventory[item]=(inventory[item]??0)-v*multiplier;}}
-const allowedAboard=(a:Action)=>['wait','eat','talk','ferry'].includes(a.type)||isRescueDecision(a)||isWaterSupportWithdrawal(a)||isPregnancyWithdrawal(a)||isLastWishWithdrawal(a)||isSocialAppointmentStop(a)||isPersonalFoodGiftStop(a);
+const allowedAboard=(a:Action)=>['wait','eat','talk','ferry'].includes(a.type)||isRescueDecision(a)||isFerryStabilization(a)||isWaterSupportWithdrawal(a)||isPregnancyWithdrawal(a)||isLastWishWithdrawal(a)||isSocialAppointmentStop(a)||isPersonalFoodGiftStop(a);
 const selfCareTransportBlocked=(w:World,r:Resident,a:Action)=>isSelfCareAction(a)&&(aboardFerry(w,r.id)&&!allowedAboard(a)||(travellingFamily(w,r.id)||familyPassenger(w,r.id)||passenger(w,r.id))&&a.type!=='wait');
 const living=(r:Resident)=>r.status==='alive'&&r.residency!=='outside';
 function nearby(a:Resident,b:Resident){return living(a)&&living(b)&&a.inside===b.inside&&distance(a.at,b.at)<=2;}
-function failure(world:World,r:Resident,error:string,failedAction?:Action){const action=failedAction??r.activity?.action??r.plan?.actions[0];if(action?.type==='mvpShelter')emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的共屋避雨安排未完成；不计作已完成的室内短候。`});if(action&&isMvpSeedAction(action))emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的${action.type==='mvpCollectSeed'?'取种':'留种'}未完成：${error}，未扣减或增加物资。`});if(action&&isMvpKitchenAction(action))emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的${action.type==='mvpTakeIngredients'?'领取食材':'烹饪'}未完成：${error}。`});if(action?.type==='socialAppointment')recordSocialAppointmentFailure(world,r,action,error);settleAgencyAction(r,r.activity?.planId??r.plan?.id??'',error);r.activity=null;r.plan=null;if(!world.rooms){r.inside=null;r.roomAt=null;}r.lastFailure=error;r.decisionDue=world.minute;r.revision++;}
+function failure(world:World,r:Resident,error:string,failedAction?:Action,stoveOccupied=false,blockedAt?:Vec){
+ const action=failedAction??r.activity?.action??r.plan?.actions[0];
+ if(action?.type==='industry'&&action.evacuation&&action.phase==='delivery')recordAnimalEscape(world,r,action,'interrupted',error);
+ const trace=r.activity?.trace;
+ const plan=r.plan;
+ if(trace&&r.activity)recordActionPhase(world,r,r.activity.action,r.activity.planId,trace.step,'interrupted',error,blockedAt);
+ else if(action&&plan?.traceNextStep!==undefined)recordActionPhase(world,r,action,plan.id,Math.max(1,plan.traceNextStep+(failedAction?0:1)),'interrupted',error);
+ const location={actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null};
+ if(action?.type==='mvpShelter')emitEvent(world,{kind:'action',...location,text:`${r.name}的共屋避雨安排未完成；不计作已完成的室内短候。`});
+ if(action&&isMvpSeedAction(action))emitEvent(world,{kind:'action',...location,text:`${r.name}的${action.type==='mvpCollectSeed'?'取种':'留种'}未完成：${error}，未扣减或增加物资。`});
+ if(action&&isMvpKitchenAction(action)){
+  const phase=r.activity&&hasMvpStoveWork(r.activity)?'interrupted':stoveOccupied?'occupied':null;
+  const fact=phase?mvpStoveFact(r,phase):undefined;
+  const text=fact?.phase==='occupied'?`${r.name}到灶时灶位已被占用，原想用${Object.entries(fact.ingredients).map(([item,n])=>n+'份'+names[item]).join('、')}做「${fact.dishName}」，尚未开工。`:
+   fact?.phase==='interrupted'?`${r.name}在灶堂已经开工的「${fact.dishName}」中断：${error}。`:
+   `${r.name}的${action.type==='mvpTakeIngredients'?'领取食材':'烹饪'}未完成：${error}。`;
+  emitEvent(world,{kind:'action',...location,text,...(fact?{mvpStove:fact}:{})});
+ }
+ if(action?.type==='mvpWoodcraft')emitEvent(world,{kind:'action',...location,text:`${r.name}的木作修缮未完成：${error}。`});
+ if(action?.type==='socialAppointment')recordSocialAppointmentFailure(world,r,action,error);
+ settleAgencyAction(r,r.activity?.planId??r.plan?.id??'',error);r.activity=null;r.plan=null;
+ if(!world.rooms){r.inside=null;r.roomAt=null;}
+ r.lastFailure=error;r.decisionDue=world.minute;r.revision++;
+}
 function definitionFor(world:World,plan:Plan,action:Action):string {
- const key=action.type==='cook'?'recipe/meal':action.type==='plant'||action.type==='harvest'||action.type==='water'?'crop/turnip':action.type==='build'?`building/${action.kind}`:'action/routine';
+ const key=action.type==='cook'?'recipe/meal':action.type==='plant'||action.type==='harvest'||action.type==='water'||action.type==='basinFarm'&&action.operation==='sow'?'crop/turnip':action.type==='build'?`building/${action.kind}`:'action/routine';
  if(key==='action/routine')return plan.definition;
  const bound=world.definitions[plan.definition]?.dependencies.find(k=>k.startsWith(`${key}@`));
  return bound??'';
 }
 /** A submitted plan represents one individual's choice; it never authorizes another person's choice. */
-export function submitPlan(world:World,plan:Plan):{ok:boolean;error?:string} {
+export function submitPlan(world:World,plan:Plan,observe=false):{ok:boolean;error?:string} {
+ if((!world.frontierSeasons&&!observe)||hasReceipt(world,`plan:${plan.id}`))return acceptPlan(world,plan);
+ const actor=world.residents.find(r=>r.id===plan.actorId);
+ const previous=actor?.activity;
+ const result=acceptPlan(world,plan);
+ if(!result.ok||!actor)return result;
+ if(previous?.trace&&previous!==actor.activity)recordActionPhase(world,actor,previous.action,previous.planId,previous.trace.step,'interrupted','本人办理了即时停止手续');
+ for(const [index,action] of plan.actions.entries())recordActionPhase(world,actor,action,plan.id,index+1,'selected');
+ if(actor.plan?.id===plan.id)actor.plan.traceNextStep=0;
+ else recordActionPhase(world,actor,plan.actions[0],plan.id,1,plan.actions[0].type==='wait'?'scheduled':'completed');
+ return result;
+}
+
+function acceptPlan(world:World,plan:Plan):{ok:boolean;error?:string} {
  if(plan.actions.some(a=>a.type==='mvpAgedFruitPickup'&&(plan.actions.length!==1||!canRunMvpNativeAgedPickup(world,plan.actorId,a))))return {ok:false,error:'仅封存的本人实际拾取行动可执行'};
  if(plan.actions.some(a=>a.type==='mvpAgedFruitEat'&&(plan.actions.length!==1||!canRunMvpNativeAgedEat(world,plan.actorId,a))))return {ok:false,error:AGED_EAT_INVALID};
  if(hasReceipt(world,`plan:${plan.id}`))return {ok:true};
@@ -134,34 +201,59 @@ export function submitPlan(world:World,plan:Plan):{ok:boolean;error?:string} {
  if(plan.actions.some(a=>a.type==='mvpInspect'&&!validSeasonalInspect(a)))return {ok:false,error:'公开观察行动结构无效'};
  if(plan.actions.some(a=>a.type==='mvpPreservation'&&!validPreservationAction(a)))return {ok:false,error:'罐藏行动结构无效'};
  if(plan.actions.some(a=>a.type==='mvpAgriculture'&&!validAgricultureAction(a)))return {ok:false,error:'新农业行动结构或操作无效'};
- if(plan.actions.some(a=>isMvpKitchenAction(a)&&(!hasMvpKitchen(world)||!validMvpIngredients(a.ingredients)||a.type==='mvpTakeIngredients'&&!world.mvpPantry||a.type==='mvpCookIngredients'&&!mvpCookYield(a.ingredients))))return {ok:false,error:'食材行动结构或数量无效'};
+ if(plan.actions.some(a=>isMvpSeedAction(a)&&mvpSeedActionReason(world,a)))return {ok:false,error:'种源行动结构或数量无效'};
+ if(plan.actions.some(a=>isMvpKitchenAction(a)&&mvpKitchenActionReason(world,a)))return {ok:false,error:'食材行动结构或数量无效'};
+ if(plan.actions.some(a=>a.type==='basinQuarry'||a.type==='basinWood'||a.type==='basinFarm'||a.type==='basinHome'||a.type==='basinDeed'||a.type==='basinFamily')&&plan.actions.length!==1)return {ok:false,error:'出谷行程须由本人单独决定'};
+ if(plan.actions.some(a=>a.type==='mvpWoodcraft'&&mvpWoodcraftActionReason(world,a)))return {ok:false,error:'木作修缮行动结构或物件无效'};
  if(hasMvpKitchen(world)&&plan.actions.some(a=>a.type==='cook'||a.type==='mvpAgriculture'&&a.operation==='cook'))return {ok:false,error:'灶堂支持自主选配实际食材，请使用自由烹饪行动'};
  const actor=world.residents.find(r=>r.id===plan.actorId);
- if(!actor||!living(actor)||(!actor.canDecide||!actor.canExpress)&&!(plan.actions.length===1&&(expressiveTransportChoice(world,actor,plan.actions[0])||!!careSelfWithdrawal(world,actor,plan.actions[0])||careExpressionWait(world,actor,plan.actions[0]))))return {ok:false,error:'人物当前无法提交新决定'};
+ const waterStop=plan.actions.length===1&&plan.actions[0].type==='waterRescue'&&plan.actions[0].operation==='refuse';
+ const waterResponse=!!actor&&plan.actions.length===1&&waterRecoveryChoice(world,actor,plan.actions[0]);
+ if(!actor||!living(actor)||(!actor.canDecide||!actor.canExpress)&&!waterResponse&&!(plan.actions.length===1&&(waterStop&&actor.canExpress||expressiveTransportChoice(world,actor,plan.actions[0])||!!careSelfWithdrawal(world,actor,plan.actions[0])||careExpressionWait(world,actor,plan.actions[0]))))return {ok:false,error:'人物当前无法提交新决定'};
  if(plan.actions.some(a=>a.type==='mvpShelter')&&(world.schemaVersion===2||plan.actions.length!==1||!validMvpShelter(plan.actions[0])||!mvpShelterRoom(world,actor)||!personallyFeelsRain(world,actor)))return {ok:false,error:'避雨必须是本人感到雨水后的独立安排'};
  if(actor.revision!==plan.actorRevision)return {ok:false,error:'人物状态已变化，迟到的决定失效'};
+ const fieldStop=plan.actions.find(isFieldFoodCancellation);
+ if(fieldStop){
+  if(plan.actions.length!==1||!plan.id||plan.createdAt>world.minute||world.definitions[plan.definition]?.kind!=='action')return {ok:false,error:'撤销田作安排须为本人独立的当前决定'};
+  const error=cancelFieldFoodPlan(world,actor,fieldStop);if(error)return {ok:false,error};
+  world.processed.push(`plan:${plan.id}`);actor.lastDecisionAt=world.minute;actor.revision++;return {ok:true};
+ }
+ if(immersed(world,actor.id)&&plan.actions.some(a=>a.type!=='waterRescue'&&!(a.type==='wait'&&a.minutes===5&&!a.mvpAtTable)))return {ok:false,error:'本人仍在水中，只能另选实际回岸、求助或短暂等待'};
+ for(const action of plan.actions)if(action.type==='waterRescue'){
+  const error=waterRescueReason(world,actor,action);
+  if(plan.actions.length!==1||error)return {ok:false,error:error??'落水接触须由本人独立选择'};
+ }
  if(plan.actions.some(a=>a.type==='shareFoodSource')&&(plan.actions.length!==1||plan.actions.some(a=>a.type==='shareFoodSource'&&(a.receiptId!==foodSourceShareReceiptId(actor)||foodSourceShareReason(world,actor,a)))))return {ok:false,error:'须本人单独选择尚未使用的亲见地址，并与指定听者合法当面接触'};
  if(plan.actions.some(a=>a.type==='socialAppointment')&&(plan.actions.length!==1||plan.actions.some(a=>a.type==='socialAppointment'&&(socialAppointmentReason(world,actor,a)||a.operation==='offer'&&a.receiptId!==socialAppointmentReceiptId(actor)))))return {ok:false,error:'日常约见须本人单独选择当前有效条款'};
  if(plan.actions.some(a=>a.type==='personalFoodGift')&&plan.actions.length!==1)return {ok:false,error:'个人赠粮须由本人单独决定，不夹带其他行动'};
  if(plan.actions.some(a=>a.type==='personalFoodGift'&&a.operation==='offer'&&(a.receiptId!==personalFoodGiftReceiptId(world,actor,a.ageTerms===undefined?1:2)||personalFoodGiftReason(world,actor,a))))return {ok:false,error:'原赠粮提议选择已失效，须重新决定'};
+ if(plan.actions.some(a=>a.type==='infantEstate'&&(plan.actions.length!==1||infantEstateTarget(world,actor,a).error)))return {ok:false,error:'须本人单独核验原址及这份修护卷'};
+ if(plan.actions.some(a=>a.type==='childStay'&&(plan.actions.length!==1||childStayTarget(world,actor,a).error)))return {ok:false,error:'须由当事人单独办理有限接应'};
+ if(plan.actions.some(a=>a.type==='receptionMail'&&(plan.actions.length!==1||a.operation==='deliver'||receptionTarget(world,actor,a).error)))return {ok:false,error:'只可当面选择手中的这张原信和具名交接人'};
+ if(plan.actions.some(a=>a.type==='mealProxy'&&(plan.actions.length!==1||mealProxyReason(world,actor,a))))return {ok:false,error:'请本人单独选择当前仍有效的具名备餐委托行动'};
  if(plan.actions.some(a=>a.type==='adultPresence')&&plan.actions.length!==1)return {ok:false,error:'有限在场须单独决定，不可附带其他行动'};
  if(plan.actions.length!==1&&plan.actions.some(a=>isBasicCareWithdrawal(world,a)||!!careSelfWithdrawal(world,actor,a)))return {ok:false,error:'停止照护须是本人单独的停止决定，不能附带其他行动'};
  if(aboardFerry(world,actor.id)&&plan.actions.some(a=>!allowedAboard(a)&&!careSelfWithdrawal(world,actor,a)))return {ok:false,error:'已登船，须实际靠泊并上岸后才能独立走动或工作'};
+ const clinicStop=plan.actions.find(a=>isClinicStop(world,a));
+ if(clinicStop&&plan.actions.length!==1)return {ok:false,error:'拒绝或停止接产预约须是本人对原单的单独决定'};
  if(plan.actions.some(isRescueWithdrawal)&&plan.actions.length!==1)return {ok:false,error:'拒绝或撤回护送须是本人单独的停止决定'};
  if(plan.actions.some(isLastWishWithdrawal)&&plan.actions.length!==1)return {ok:false,error:'撤回身后意愿或拒绝须是本人单独的停止决定'};
- if(plan.actions.some(isWaterSupportWithdrawal)&&plan.actions.length!==1)return {ok:false,error:'撤回授权、取消或拒绝赠桶须是本人单独的停止决定，不能附带其他行动'};
+ if(plan.actions.length!==1&&plan.actions.some(a=>isWaterSupportWithdrawal(a)||a.type==='waterSupply'&&a.operation==='confirmRecoveryDrink'))return {ok:false,error:'这次供水回应、撤回或拒绝须是本人单独的决定'};
+ if(plan.actions.length!==1&&plan.actions.some(a=>a.type==='stationTransfer'&&a.operation==='depart'))return {ok:false,error:'谷口换段须本人单独决定，不能附带谷内后续行动'};
  if(plan.actions.length!==1&&plan.actions.some(a=>a.type==='outsideAid'&&a.operation==='carryMail'))return {ok:false,error:'结束来访并捎信回程须单独决定，不能附带谷内后续行动'};
  if(plan.actions.length!==1&&plan.actions.some(a=>a.type==='familyRelocation'&&(a.operation==='depart'||a.operation==='resume')))return {ok:false,error:'家庭启程须是一次单独的本人决定，不能附带后续独立移动'};
  if((travellingFamily(world,actor.id)||familyPassenger(world,actor.id))&&plan.actions.some(a=>a.type!=='wait'&&!careSelfWithdrawal(world,actor,a)&&!isWaterSupportWithdrawal(a)&&!isPregnancyWithdrawal(a)&&!isLastWishWithdrawal(a)&&!isSocialAppointmentStop(a)&&!isPersonalFoodGiftStop(a)&&!(a.type==='familyRelocation'&&['withdraw','decline'].includes(a.operation))))return {ok:false,error:'家庭同行期间须先明确停止同行，再独立移动或工作'};
  if(passenger(world,actor.id)&&plan.actions.some(a=>a.type!=='wait'&&!careSelfWithdrawal(world,actor,a)&&!isWaterSupportWithdrawal(a)&&!isPregnancyWithdrawal(a)&&!isLastWishWithdrawal(a)&&!isSocialAppointmentStop(a)&&!isPersonalFoodGiftStop(a)&&!(a.type==='health'&&a.operation==='cancelRescue')))return {ok:false,error:'护送中的乘员须先明确停止护送，再安排独立移动或工作'};
- if((actor.plan||actor.activity)&&!plan.actions.every(a=>!!careSelfWithdrawal(world,actor,a)||careExpressionWait(world,actor,a)||isPregnancyWithdrawal(a)||isLastWishWithdrawal(a)||isRescueWithdrawal(a)||isSocialAppointmentStop(a)||isPersonalFoodGiftStop(a)))return {ok:false,error:'已有尚未完成的安排'};
+ const stopStation=plan.actions.length===1&&plan.actions[0].type==='stationHome'&&plan.actions[0].operation==='putChildDown'&&actor.activity?.action.type==='stationHome'&&actor.activity.action.operation==='meet'&&actor.activity.action.agreementId===plan.actions[0].agreementId;
+ const stoppingOwnChildStay=plan.actions.length===1&&plan.actions[0].type==='childStay'&&plan.actions[0].operation==='stop'&&actor.activity?.action.type==='childStay'&&'stayId'in actor.activity.action&&actor.activity.action.stayId===plan.actions[0].stayId;
+ if((actor.plan||actor.activity)&&!waterStop&&!stoppingOwnChildStay&&!stopStation&&!clinicStop&&!plan.actions.every(a=>!!careSelfWithdrawal(world,actor,a)||careExpressionWait(world,actor,a)||isPregnancyWithdrawal(a)||isLastWishWithdrawal(a)||isRescueWithdrawal(a)||isSocialAppointmentStop(a)||isPersonalFoodGiftStop(a)))return {ok:false,error:'已有尚未完成的安排'};
  if(!world.definitions[plan.definition]||world.definitions[plan.definition].kind!=='action')return {ok:false,error:'未知的行为定义版本'};
  if(plan.createdAt>world.minute||!plan.id||plan.actions.length<1||plan.actions.length>10)return {ok:false,error:'计划的时间、标识或长度无效'};
  for(const action of plan.actions)if(action.type==='accept'&&action.offerTerms!==undefined){
   const offer=world.offers.find(o=>o.id===action.offerId);
   if(!offer||!sameBarterTerms(action.offerTerms,offer))return {ok:false,error:'原报价内容已经改变，须本人重新选择'};
  }
- if(world.mode==='formal'&&plan.actions.some(action=>!ageAllowsAction(world,actor,action)&&!expressiveTransportChoice(world,actor,action)&&!careSelfWithdrawal(world,actor,action)&&!careExpressionWait(world,actor,action)||action.type==='visitorJourney'||action.type==='travelToValley'||action.type==='travelWithFamily'||action.type==='stayOutside'))return {ok:false,error:'这项行动不符合本人当前的年龄或居留状态'};
+ if(world.mode==='formal'&&plan.actions.some(action=>!ageAllowsAction(world,actor,action)&&!waterResponse&&!expressiveTransportChoice(world,actor,action)&&!careSelfWithdrawal(world,actor,action)&&!careExpressionWait(world,actor,action)||action.type==='visitorJourney'||action.type==='travelToValley'||action.type==='travelWithFamily'||action.type==='travelWithChild'||action.type==='stayOutside'))return {ok:false,error:'这项行动不符合本人当前的年龄或居留状态'};
  const pregnancyActions=plan.actions.filter(a=>a.type==='pregnancyPreparation');
  if(pregnancyActions.length&&(plan.actions.length!==1||pregnancyActions.some(a=>a.receiptId!==pregnancyReceiptId(world,actor))))return {ok:false,error:'孕期准备须是本人单独的有效决定，不能更改或重复使用旧回执'};
  const waterActions=plan.actions.filter(a=>a.type==='waterSupply');
@@ -169,6 +261,10 @@ export function submitPlan(world:World,plan:Plan):{ok:boolean;error?:string} {
  // An accepted withdrawal is effective now, before another resident can finish
  // pending provision or delivery. It never schedules physical work or transport.
  const only=plan.actions[0],careStop=careSelfWithdrawal(world,actor,only);
+ if(waterStop&&only.type==='waterRescue'){
+  const error=completeWaterRescue(world,actor,only);if(error)return {ok:false,error};
+  world.processed.push(`plan:${plan.id}`);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.revision++;return {ok:true};
+ }
  if(only.type==='publicDuty'&&(only.operation==='receive'||only.operation==='inspect')){const error=dutyTarget(world,actor,only,1).error;if(error)return {ok:false,error};}
  if(isSocialAppointmentStop(only)){
   const error=completeSocialAppointment(world,actor,only);if(error)return {ok:false,error};
@@ -181,15 +277,25 @@ export function submitPlan(world:World,plan:Plan):{ok:boolean;error?:string} {
  if(only.type==='adultPresence'&&['stop','stopVerification'].includes(only.operation)&&!careStop)return {ok:false,error:'该在场停止不属于本人或已过原期限'};
  if(isBasicCareWithdrawal(world,only)&&!careStop)return {ok:false,error:'这一次照护停止已失效或不属于本人'};
  if(careStop){
-  const error=careStop.type==='adultPresence'?completeAdultPresence(world,actor,careStop):careStop.type==='longCare'?completeLongCare(world,actor,careStop):careStop.type==='emergencyCare'?completeEmergencyCare(world,actor,careStop):careStop.type==='promise'?completePromise(world,actor,careStop):executeSocialAction(world,actor,careStop).error;
+  const error=careStop.type==='mealProxy'?completeMealProxy(world,actor,careStop):careStop.type==='outsideAid'?completeOutsideAid(world,actor,careStop):careStop.type==='adultPresence'?completeAdultPresence(world,actor,careStop):careStop.type==='longCare'?completeLongCare(world,actor,careStop):careStop.type==='emergencyCare'?completeEmergencyCare(world,actor,careStop):careStop.type==='promise'?completePromise(world,actor,careStop):executeSocialAction(world,actor,careStop).error;
   if(error)return {ok:false,error};
   world.processed.push(`plan:${plan.id}`);actor.intention=plan.intention.slice(0,180);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute;actor.revision++;world.revision++;return {ok:true};
  }
- if(careExpressionWait(world,actor,only)&&only.type==='wait'){
+ if(only.type==='wait'&&(waterResponse||careExpressionWait(world,actor,only))){
   world.processed.push(`plan:${plan.id}`);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute+only.minutes;actor.revision++;world.revision++;return {ok:true};
  }
  if(only.type==='wait'&&expressiveTransportChoice(world,actor,only)){
   world.processed.push(`plan:${plan.id}`);actor.intention=plan.intention.slice(0,180);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute+only.minutes;actor.revision++;world.revision++;return {ok:true};
+ }
+ if(stoppingOwnChildStay&&only.type==='childStay'){
+  const error=completeChildStay(world,actor,only);if(error)return {ok:false,error};
+  actor.activity=null;actor.plan=null;actor.lastFailure=null;actor.lastDecisionAt=world.minute;actor.decisionDue=world.minute;actor.revision++;world.revision++;world.processed.push('plan:'+plan.id);
+  return {ok:true};
+ }
+ if(clinicStop&&only.type==='health'){
+  const error=completeHealth(world,actor,only);if(error)return {ok:false,error};
+  stopClinicAttendance(actor,clinicStop.appointmentId);
+  world.processed.push('plan:'+plan.id);actor.intention=plan.intention.slice(0,180);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute;actor.revision++;world.revision++;return {ok:true};
  }
  if(isRescueWithdrawal(only)&&only.type==='health'){
   const error=completeHealth(world,actor,only);if(error)return {ok:false,error};
@@ -200,22 +306,30 @@ export function submitPlan(world:World,plan:Plan):{ok:boolean;error?:string} {
  }
  if(isLastWishWithdrawal(only)){
   const error=completeLastWish(world,actor,only);if(error)return {ok:false,error};
-  const cancelled=(a:Action)=>a.type==='lastWish'&&a.wishId===only.wishId;
+  const cancelled=(a:Action)=>only.operation==='declineTree'
+   ? (a.type==='bury'||a.type==='lastWish'&&a.operation==='prepareTree')&&a.wishId===only.wishId
+   : a.type==='lastWish'&&a.operation!=='prepareTree'&&a.wishId===only.wishId;
+  if(actor.activity&&cancelled(actor.activity.action)){const carrying=!!actor.activity.cargo;actor.activity=null;if(carrying)syncBodies(world);}
+  if(actor.plan){actor.plan.actions=actor.plan.actions.filter(a=>!cancelled(a));if(!actor.plan.actions.length&&!actor.activity)actor.plan=null;}
+  world.processed.push(`plan:${plan.id}`);actor.intention=plan.intention.slice(0,180);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute;actor.revision++;world.revision++;return {ok:true};
+ }
+ if(stopStation&&only.type==='stationHome'){
+  const issue=completeStationHome(world,actor,only);if(issue)return {ok:false,error:issue};
+  actor.activity=null;if(actor.plan){actor.plan.actions=actor.plan.actions.filter(a=>a.type!=='stationHome'||a.agreementId!==only.agreementId);if(!actor.plan.actions.length)actor.plan=null;}
+  world.processed.push('plan:'+plan.id);actor.lastDecisionAt=world.minute;actor.decisionDue=world.minute;actor.revision++;world.revision++;return {ok:true};
+ }
+ if(isPregnancyWithdrawal(only)){
+  const error=completePregnancyPreparation(world,actor,only);if(error)return {ok:false,error};
+  const cancelled=(a:Action)=>a.type==='pregnancyPreparation'&&'arrangementId'in a&&a.arrangementId===only.arrangementId||only.operation==='endRecovery'&&a.type==='sleep'&&a.postpartumBirthId===only.arrangementId;
   if(actor.activity&&cancelled(actor.activity.action))actor.activity=null;
   if(actor.plan){actor.plan.actions=actor.plan.actions.filter(a=>!cancelled(a));if(!actor.plan.actions.length&&!actor.activity)actor.plan=null;}
   world.processed.push(`plan:${plan.id}`);actor.intention=plan.intention.slice(0,180);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute;actor.revision++;world.revision++;return {ok:true};
  }
- if(isPregnancyWithdrawal(only)){
-  const error=completePregnancyPreparation(world,actor,only);if(error)return {ok:false,error};
-  const cancelled=(a:Action)=>a.type==='pregnancyPreparation'&&'arrangementId'in a&&a.arrangementId===only.arrangementId;
-  if(actor.activity&&cancelled(actor.activity.action)||actor.plan?.actions.some(cancelled)){actor.activity=null;actor.plan=null;}
-  world.processed.push(`plan:${plan.id}`);actor.intention=plan.intention.slice(0,180);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute;actor.revision++;world.revision++;return {ok:true};
- }
- if(isWaterSupportWithdrawal(only)&&only.type==='waterSupply'){
+ if(only.type==='waterSupply'&&(isWaterSupportWithdrawal(only)||only.operation==='confirmRecoveryDrink')){
   const error=completeWaterSupply(world,actor,only);if(error)return {ok:false,error};
   world.processed.push(`plan:${plan.id}`);actor.intention=plan.intention.slice(0,180);actor.lastDecisionAt=world.minute;actor.lastFailure=null;actor.decisionDue=world.minute;actor.revision++;world.revision++;return {ok:true};
  }
- actor.plan=structuredClone(plan);actor.plan.actions=plan.actions.map(a=>structuredClone(a));
+ actor.plan=structuredClone(plan);delete actor.plan.traceNextStep;actor.plan.actions=plan.actions.map(a=>structuredClone(a));
  if(only.type==='mvpShelter'){actor.plan.createdAt=world.minute;world.schemaVersion=3;}
  // Direct API callers bind at submission; final numbered choices already carry
  // their observed terms. Never retrofit evidence onto a loaded pending action.
@@ -235,7 +349,7 @@ function kitchenUseReason(world:World,r:Resident,b:Building|undefined,start=worl
  return premisesWorkReason(world,r.id,b.id,'kitchen',start,end)??publicKitchenReason(world,r,b.id)??employmentKitchenReason(world,r,b.id);
 }
 type GatherStartDepletion={code:'resource_stock_depleted_before_gather';resourceId:string;quantity:number;available:number};
-function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):{target:Vec;adjacent?:boolean;duration:number;error?:string;cargo?:Activity['cargo'];buildingId?:string;gatherDepletion?:GatherStartDepletion} {
+function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):{target:Vec;adjacent?:boolean;duration:number;travelPath?:Vec[];error?:string;cargo?:Activity['cargo'];buildingId?:string;gatherDepletion?:GatherStartDepletion} {
  const preservationTransfer=preservationTransferReason(world,a);if(preservationTransfer)return {target:{...r.at},duration:0,error:preservationTransfer};
  const fail=(error:string)=>({target:r.at,duration:0,error});
  if(selfCareTransportBlocked(world,r,a))return fail('须先实际结束原同行或护送，才能另行本人自理');
@@ -245,6 +359,7 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
  if(a.type==='pregnancyPreparation')return pregnancyTarget(world,r,a);
  if(a.type==='regionSurvey')return regionSurveyTarget(world,r,a);
  if(a.type==='waterSupply')return waterSupplyTarget(world,r,a);
+ if(a.type==='waterRescue')return waterRescueTarget(world,r,a);
  if(a.type==='frontierHazard')return frontierHazardTarget(world,r,a);
  if(a.type==='design')return designTarget(world,r,a);
  if(a.type==='ferry')return ferryTarget(world,r,a);
@@ -257,9 +372,15 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
  if(a.type==='debt')return debtTarget(world,r,a);
  if(a.type==='socialAppointment')return socialAppointmentTarget(world,r,a);
  if(a.type==='shareFoodSource')return foodSourceShareTarget(world,r,a);
+ if(a.type==='bridgeReport'){const error=bridgeReportReason(world,r,a);return error?fail(error):{target:{...r.at},duration:1};}
  if(a.type==='personalFoodGift')return personalFoodGiftTarget(world,r,a);
+ if(a.type==='infantEstate')return infantEstateTarget(world,r,a);
+ if(a.type==='childStay')return childStayTarget(world,r,a);
+ if(a.type==='receptionMail')return receptionTarget(world,r,a);
+ if(a.type==='mealProxy')return {target:{...r.at},duration:a.operation==='receive'?5:2,error:mealProxyReason(world,r,a)??undefined};
  if(a.type==='adultPresence')return adultPresenceTarget(world,r,a,elapsed);
  if(a.type==='emergencyCare')return emergencyCareTarget(world,r,a);
+ if(a.type==='regionalCare'){const reason=townCareReason(world,r,a);return reason?fail(reason):{target:{...r.at},duration:1};}
  if(a.type==='familyRelocation')return familyRelocationTarget(world,r,a);
  if(a.type==='adoption')return adoptionTarget(world,r,a);
  if(a.type==='lastWish')return lastWishTarget(world,r,a);
@@ -285,7 +406,8 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
  if(a.type==='move')return {target:a.to,duration:0};
  if(a.type==='wait'||a.type==='sleep'){
   if(!Number.isFinite(a.minutes)||a.minutes<1||a.minutes>720)return fail('休息时长须在 1–720 分钟之间');
-  if(a.type==='sleep'){const b=sleepBuilding(world,r,a);if(!b||!a.buildingId&&world.rooms&&residentBed(world,r,b)===null)return fail('尚未拥有可使用的真实床位，当前住处存在床位缺口');return {target:b.door,duration:a.minutes};}
+  if(a.type==='sleep'){const issue=recoverySleepReason(world,r,a);if(issue)return fail(issue);const b=sleepBuilding(world,r,a);if(!b||!a.buildingId&&world.rooms&&residentBed(world,r,b)===null)return fail('尚未拥有可使用的真实床位，当前住处存在床位缺口');return {target:b.door,duration:a.minutes};}
+  if(a.mvpAtTable===true){const seat=mvpHallDiningPlace(world,r);return seat?{target:seat.building.door,duration:a.minutes}:fail('当前没有可使用的灶堂餐位');}
   return {target:r.at,duration:a.minutes};
  }
  if(a.type==='mvpShelter'){
@@ -296,8 +418,18 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
  if(a.type==='mvpInspect')return seasonalInspectRoute(world,r,a);
  if(a.type==='mvpPreservation')return preservationRoute(world,r,a);
  if(a.type==='mvpAgriculture')return agricultureRoute(world,r,a);
- if(isMvpSeedAction(a)){const error=mvpSeedReason(world,r,a);return error?fail(error):{target:{...mvpSeedPlace(world)!.building.door},duration:a.type==='mvpCollectSeed'?10:30};}
- if(isMvpKitchenAction(a)){const error=mvpKitchenReason(world,r,a);return error?fail(error):{target:{...mvpKitchenPlace(world,a)!.building.door},duration:a.type==='mvpTakeIngredients'?5:20*mvpCookYield(a.ingredients)};}
+ if(isMvpSeedAction(a)){const error=mvpSeedReason(world,r,a);return error?fail(error):{target:{...mvpSeedPlace(world)!.building.door},duration:mvpSeedDuration(a)};}
+ if(isMvpKitchenAction(a)){const error=mvpKitchenReason(world,r,a);return error?fail(error):{target:{...mvpKitchenPlace(world,a)!.building.door},duration:mvpKitchenDuration(a)};}
+ if(a.type==='basinDeed'){const error=basinDeedReason(world,r,a);return error?fail(error):{target:{...world.mvpBasin!.portal},duration:1};}
+ if(a.type==='wildIntake')return wildIntakeTarget(world,r,a);
+ if(a.type==='stationTransfer')return transferTarget(world,r,a);
+ if(a.type==='stationHome')return stationTarget(world,r,a);
+ if(a.type==='basinFamily')return familyCabinTarget(world,r,a);
+ if(a.type==='basinHome'){const error=basinHomeReason(world,r,a);return error?fail(error):{target:{...world.mvpBasin!.portal},duration:1};}
+ if(a.type==='basinFarm'){const error=basinFarmReason(world,r,a);return error?fail(error):{target:{...world.mvpBasin!.portal},duration:1};}
+ if(a.type==='basinQuarry')return quarryTarget(world,r,a);
+ if(a.type==='basinWood'){const error=basinWoodReason(world,r,a);return error?fail(error):{target:{...world.mvpBasin!.portal},duration:1};}
+ if(a.type==='mvpWoodcraft'){const error=mvpWoodcraftReason(world,r,a);return error?fail(error):{target:{...mvpWoodcraftPlace(world)!.building.door},duration:mvpWoodcraftDuration(world,a)};}
  if(a.type==='mvpDrink'){const error=mvpDrinkReason(world,r);return error?fail(error):{target:{...r.at},duration:5};}
  if(a.type==='mvpAgedFruitEat'){
   if(!canRunMvpNativeAgedEat(world,r.id,a))return fail(a.dining?AGED_DINING_INVALID:AGED_EAT_INVALID);
@@ -305,7 +437,7 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
   const place=mvpDiningPlace(world,r);
   return place?{target:{...place.building.door},duration:5}:fail(AGED_DINING_INVALID);
  }
- if(a.type==='eat'&&a.mvpAtTable){const place=mvpDiningPlace(world,r);if(!place)return fail('当前没有可到达的本人共屋餐位');if(!Object.hasOwn(goods,a.item)||goods[a.item].food<=0||!has(r.inventory,{[a.item]:1}))return fail('没有这份可以食用的实际食品');return {target:{...place.building.door},duration:5};}
+ if(a.type==='eat'&&a.mvpAtTable){const place=hasMvpKitchen(world)?mvpHallDiningPlace(world,r):mvpDiningPlace(world,r);if(!place)return fail('当前没有可到达的共屋餐位');if(!Object.hasOwn(goods,a.item)||goods[a.item].food<=0||!has(r.inventory,{[a.item]:1}))return fail('没有这份可以食用的实际食品');return {target:{...place.building.door},duration:5};}
  if(a.type==='eat')return Object.hasOwn(goods,a.item)&&goods[a.item].food>0&&has(r.inventory,{[a.item]:1})?{target:r.at,duration:5}:fail('没有这份可以食用的实际食品');
  if(a.type==='gather'){
   const resource=world.resources.find(v=>v.id===a.resourceId);
@@ -322,6 +454,8 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
  }
  if(a.type==='plant'||a.type==='water'||a.type==='harvest'){
   const p=world.plots.find(p=>p.id===a.plotId);if(!p||p.ownerId!==r.id)return fail('没有这块田的使用权');
+  if(a.type==='plant'&&!canSowField(world,p.id,r.id))return fail('原临时耕作期已结束，现存作物仍可收取');
+  if(a.fieldGeneration!==undefined&&world.frontierSeasons?.fields[p.id]?.generation!==a.fieldGeneration)return fail('原田地实例已变化');
   if(a.type==='water'&&Object.prototype.hasOwnProperty.call(a,'expectedInstanceId')&&(typeof a.expectedInstanceId!=='string'||a.expectedInstanceId!==agriculturePlot(world,p.id)?.instance?.id))return fail('所选灌溉实例已经变化');
   if(p.crop?.mvpCrop&&(a.type!=='water'||a.expectedInstanceId!==p.crop.mvpCrop.instanceId))return fail('新作物须使用对应实例的新收获或灌溉行动');
   if(a.type==='harvest'&&(!p.crop||!world.definitions[p.crop.definition]||p.crop.growth<Number(world.definitions[p.crop.definition].data.growthDays)))return fail('作物已经不存在或尚未成熟');
@@ -330,6 +464,7 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
   return {target:p.at,duration:a.type==='plant'?15:a.type==='water'?8:10};
  }
  if(a.type==='cook'){
+  if(a.dishName!==undefined&&(!world.frontierSeasons||!validMvpDishName(a.dishName)))return fail('菜名须为1至24字的普通文字');
   if(!Number.isInteger(a.quantity)||a.quantity<1||a.quantity>6)return fail('烹饪数量不合法');
   if(!has(r.inventory,world.definitions[definition]?.cost??{},a.quantity))return fail('烹饪所需实际材料已经不足');
   if(a.buildingId!==undefined&&a.buildingId!==r.homeId&&!r.knownBuildings.includes(a.buildingId))return fail('尚未知道这处厨房的地址');
@@ -355,7 +490,8 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
   const knownPlace=knownBodyLocation(world,r,target.id);if(!knownPlace)return fail('本人尚无可据以寻找遗体的实际地点');
   const wishError=burialWishReason(world,r,target.id,a.wishId);if(wishError)return fail(wishError);
   const wish=a.wishId?knownLastWish(world,r,target.id):undefined;
-  const grave=world.graves.filter(g=>(!wish?.graveId||g.id===wish.graveId)&&!g.personId&&(!g.reservedBy||g.reservedBy===r.id)).sort((g,h)=>distance(g.at,target.at)-distance(h.at,target.at)).find(g=>findPath(world,knownPlace.at,g.at,true)!==null);
+  if(wish?.burialForm==='treeBand'&&!treeMarksFor(world,r,wish).length)return fail('本人须先在仍存的原树旁实际系带');
+  const grave=world.graves.filter(g=>(wish?.burialForm!=='treeBand'||!!graveTreeMark(world,r,wish,g))&&(!wish?.graveId||g.id===wish.graveId)&&!g.personId&&(!g.reservedBy||g.reservedBy===r.id)).sort((g,h)=>distance(g.at,target.at)-distance(h.at,target.at)).find(g=>findPath(world,knownPlace.at,g.at,true)!==null);
   if(!grave)return fail('没有可达的空墓位');
   return {target:knownPlace.at,adjacent:!knownPlace.inside,duration:120+(wish?30:0),cargo:{bodyId:target.id,graveId:grave.id,pickedUp:false}};
  }
@@ -370,20 +506,23 @@ function targetFor(world:World,r:Resident,a:Action,definition:string,elapsed=0):
 function begin(world:World,r:Resident,elapsed=0,actionFailures?:StepActionFailure[]){
  const plan=r.plan;if(!plan)return;
  const action=plan.actions.shift();if(!action){r.plan=null;r.decisionDue=world.minute;return;}
- if(aboardFerry(world,r.id)&&!allowedAboard(action)){failure(world,r,'本人仍在船上，须靠泊并上岸');return;}
+ const step=plan.traceNextStep===undefined?undefined:++plan.traceNextStep;
+ if(aboardFerry(world,r.id)&&!allowedAboard(action)){failure(world,r,'本人仍在船上，须靠泊并上岸',action);return;}
  const definition=definitionFor(world,plan,action);
- if(!world.definitions[definition]){failure(world,r,'行为引用的定义版本不存在');return;}
+ if(!world.definitions[definition]){failure(world,r,'行为引用的定义版本不存在',action);return;}
+ observeBridges(world,r);
  const route=targetFor(world,r,action,definition,elapsed);if(route.error){
   noteDisposableAgedDiningSeatDecline(world,r,action,plan.id,'route-unavailable');
   if(action.type==='gather'&&route.gatherDepletion)actionFailures?.push({actorId:r.id,planId:plan.id,actionType:'gather',...route.gatherDepletion});
   failure(world,r,route.error,action);return;
  }
  if(action.type==='cook'&&route.buildingId)action.buildingId=route.buildingId;
- let path=findPath(world,r.at,route.target,route.adjacent,Infinity,action.type==='frontierHazard'&&(action.operation==='retreat'||action.operation==='shelter')||action.type==='health'&&action.operation==='rescue'&&action.evacuationDangerId?frontierRetreatStepAllowed(world,r):undefined);
- if(route.adjacent&&['talk','offer','accept'].includes(action.type))path=socialApproachPath(world,r.at,route.target);
+ const knownEntry=bridgeEntries(world,r);
+ let path=route.travelPath??findResidentPath(world,r,r.at,route.target,route.adjacent,Infinity,action.type==='industry'&&action.evacuation&&action.phase==='delivery'?evacuationEdge(world,action.evacuation.disasterId):action.type==='frontierHazard'&&(action.operation==='retreat'||action.operation==='shelter')||action.type==='health'&&action.operation==='rescue'&&action.evacuationDangerId?frontierRetreatStepAllowed(world,r):undefined);
+ if(route.adjacent&&['talk','offer','accept'].includes(action.type))path=socialApproachPath(world,r.at,route.target,knownEntry);
  if(action.type==='gather'){
   const berry=world.resources.find(s=>s.id===action.resourceId&&s.kind==='bush');
-  if(berry)path=berryApproachPath(world,r.at,berry);
+  if(berry)path=berryApproachPath(world,r.at,berry,knownEntry);
  }
  // Spring work cannot reach across a closed fence just because its source is
  // adjacent. If the ordinary endpoint has no legal contact, follow the real
@@ -391,11 +530,11 @@ function begin(world:World,r:Resident,elapsed=0,actionFailures?:StepActionFailur
  // their existing semantics; completion still checks the live edge again.
  const springId=action.type==='gather'?action.resourceId:action.type==='waterSupply'&&action.operation==='fillSpring'||action.type==='frontierHazard'&&action.operation==='clearSpring'?action.sourceId:undefined;
  const spring=springId?world.resources.find(s=>s.id===springId&&s.kind==='spring'):undefined;
- if(path&&spring)path=springApproachPath(world,r.at,spring);
+ if(path&&spring)path=springApproachPath(world,r.at,spring,knownEntry);
  if(path===null){noteDisposableAgedDiningSeatDecline(world,r,action,plan.id,'route-unavailable');failure(world,r,'目标目前没有可达路线',action);return;}
  const outdoors=['mvpAgriculture','move','gather','plant','water','harvest','build','construction','landRights','regionSurvey','industry','leave','settle','lodge'].includes(action.type);
  if((path.length||outdoors)&&!world.rooms){r.inside=null;r.roomAt=null;}
- r.activity={planId:plan.id,action,startedAt:world.minute,remaining:route.duration,path,target:{...route.target},definition,travelProgress:0,...(route.cargo?{cargo:route.cargo}:{})};
+ r.activity={...(step===undefined?{}:{trace:{step}}),planId:plan.id,action,startedAt:world.minute,remaining:route.duration,path,target:{...route.target},definition,travelProgress:0,...(route.cargo?{cargo:route.cargo}:{})};
  allocateSoilWaterExecution(world,r.activity);allocateAgricultureExecution(world,r.activity);allocatePreservationExecution(world,r,r.activity);
  const mvpBedError=mvpSleepProblem(world,r);if(mvpBedError){failure(world,r,mvpBedError);return;}
  const exitError=prepareRoomExit(world,r,true);if(exitError){failure(world,r,exitError);return;}
@@ -411,7 +550,7 @@ export function buildAllowed(world:World,r:Resident,a:Extract<Action,{type:'buil
  if(!parcels?.some(p=>p.ownerId===r.id&&a.at.x>=p.x&&a.at.y>=p.y&&a.at.x+w<=p.x+p.width&&a.at.y+h+1<=p.y+p.height))return {ok:false,error:'须在已有本人建设使用权的地块内施工'};
  if(!has(r.inventory,def.cost??{}))return {ok:false,error:'实际携带的建筑材料不足'};
  for(let y=a.at.y;y<a.at.y+h;y++)for(let x=a.at.x;x<a.at.x+w;x++){
-  const p={x,y};if(!walkable(world,p)||world.map.tiles[y*world.map.width+x]!=='grass'||world.plots.some(q=>same(q.at,p))||world.graves.some(g=>same(g.at,p))||world.resources.some(v=>v.amount>0&&same(v.at,p))||world.residents.some(v=>v.status==='alive'&&same(v.at,p)))return {ok:false,error:'占地含有道路、资源、墓位、耕地、建筑或人物'};
+  const p={x,y};if(parcels.some(q=>q.access&&same(q.access,p))||!walkable(world,p)||world.map.tiles[y*world.map.width+x]!=='grass'||world.plots.some(q=>same(q.at,p))||world.graves.some(g=>same(g.at,p))||world.resources.some(v=>v.amount>0&&same(v.at,p))||world.residents.some(v=>v.status==='alive'&&same(v.at,p)))return {ok:false,error:'占地含有道路、资源、墓位、耕地、建筑或人物'};
  }
  const building:Building={id:`building-${world.id}-${world.revision+1}`,kind:a.kind,name:`${r.name}的${buildingNames[a.kind]}`,at:{...a.at},width:w,height:h,door:{x:a.at.x+Math.floor(w/2),y:a.at.y+h},ownerId:r.id,definition,capacity:Number(def.data.capacity),residents:[],condition:100};
  // Test the candidate against all existing doors and water access before touching state or assets.
@@ -420,6 +559,12 @@ export function buildAllowed(world:World,r:Resident,a:Extract<Action,{type:'buil
  return {ok:true,building};
 }
 function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapsed=0):string|null {
+ if(a.type==='bridgeReport')return completeBridgeReport(world,r,a);
+ if(a.type==='wildIntake')return completeWildIntake(world,r,a);
+ if(a.type==='stationTransfer')return completeStationTransfer(world,r,a);
+ if(a.type==='stationHome')return completeStationHome(world,r,a);
+ if(a.type==='basinQuarry')return makeQuarryHammer(world,r,a);
+ if(a.type==='basinFamily')return handleFamilyCabin(world,r,a);
  const preservationTransfer=preservationTransferReason(world,a);if(preservationTransfer)return preservationTransfer;
  if(a.type==='mvpAgedFruitEat')return completeMvpNativeAgedEat(world,r,a,elapsed);
  if(a.type==='mvpAgedFruitPickup'){
@@ -431,6 +576,7 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
   return problem;
  }
  if(a.type==='frontierHazard')return completeFrontierHazard(world,r,a);
+ if(a.type==='waterRescue')return completeWaterRescue(world,r,a);
  if(a.type==='design')return completeDesign(world,r,a);
  if(a.type==='lastWish')return completeLastWish(world,r,a);
  if(a.type==='funerary')return completeFunerary(world,r,a);
@@ -438,6 +584,10 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
  if(a.type==='socialAppointment')return completeSocialAppointment(world,r,a);
  if(a.type==='shareFoodSource')return completeFoodSourceShare(world,r,a);
  if(a.type==='personalFoodGift')return completePersonalFoodGift(world,r,a);
+ if(a.type==='infantEstate')return completeInfantEstate(world,r,a);
+ if(a.type==='childStay')return completeChildStay(world,r,a);
+ if(a.type==='receptionMail')return completeReceptionMail(world,r,a);
+ if(a.type==='mealProxy')return completeMealProxy(world,r,a);
  if(a.type==='adultPresence')return completeAdultPresence(world,r,a);
  if(a.type==='emergencyCare')return completeEmergencyCare(world,r,a);
  if(a.type==='longCare')return completeLongCare(world,r,a);
@@ -446,6 +596,7 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
  if(a.type==='social')return completeSocial(world,r,a);
  if(a.type==='household')return completeHousehold(world,r,a);
  if(a.type==='debt')return completeDebt(world,r,a);
+ if(a.type==='regionalCare')return completeTownCare(world,r,a);
  if(a.type==='familyRelocation')return completeFamilyRelocation(world,r,a);
  if(a.type==='adoption')return completeAdoption(world,r,a);
  if(a.type==='ferry')return completeFerry(world,r,a);
@@ -471,6 +622,10 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
  const def=world.definitions[definition];
  const social=executeSocialAction(world,r,a);if(social.handled)return social.ok?null:social.error??'行为当前无法完成';
  const record=(text:string,kind:'action'|'construction'|'trade'|'production'='action',actors=[r.id])=>emitEvent(world,{kind,actors,place:{...r.at},text});
+ if(a.type==='wait'&&a.mvpAtTable===true){
+  if(!atMvpDiningPlace(r,mvpHallDiningPlace(world,r)))return '没有在灶堂实际餐位完成停留';
+  emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},text:`${r.name}在灶堂坐了一会儿。`,mvpHall:{kind:'sat'}});return null;
+ }
  if(a.type==='move'||a.type==='wait'||a.type==='sleep')return null;
  if(a.type==='mvpShelter')return completeMvpShelter(world,r);
  if(a.type==='mvpInspect')return completeSeasonalInspect(world,r,a);
@@ -478,13 +633,16 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
  if(a.type==='mvpAgriculture')return completeAgriculture(world,r,a);
  if(isMvpSeedAction(a))return completeMvpSeed(world,r,a);
  if(isMvpKitchenAction(a))return completeMvpKitchen(world,r,a);
+ if(a.type==='mvpWoodcraft')return completeMvpWoodcraft(world,r,a);
  if(a.type==='mvpDrink')return completeMvpDrink(world,r);
  if(a.type==='eat'){
-  if(a.mvpAtTable){const place=mvpDiningPlace(world,r);if(!place||r.inside!==place.building.id||r.roomAt?.x!==place.at.x||r.roomAt.y!==place.at.y)return '尚未到达本人实际餐位';}
-  if(!has(r.inventory,{[a.item]:1}))return '食物已经不足';const nutrition=foodValue(world,'person:'+r.id,a.item),before=r.hunger;consume(r.inventory,{[a.item]:1});r.hunger=Math.max(0,r.hunger-nutrition);const text=`${r.name}吃了一份${names[a.item]}。`;
-  const event=world.mode==='validation'&&a.item==='meal'
-   ?emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},text,mvpMeal:{schemaVersion:1,kind:'ate',meal:1}})
-   :record(text);
+  const hall=a.mvpAtTable&&hasMvpKitchen(world);
+  if(a.mvpAtTable&&!atMvpDiningPlace(r,hall?mvpHallDiningPlace(world,r):mvpDiningPlace(world,r)))return '尚未到达实际餐位';
+  if(!has(r.inventory,{[a.item]:1}))return '食物已经不足';const dishUses=a.item==='meal'?eatenDish(world,r):[];const nutrition=foodValue(world,'person:'+r.id,a.item),before=r.hunger;consume(r.inventory,{[a.item]:1});r.hunger=Math.max(0,r.hunger-nutrition);const text=`${r.name}吃了一份${names[a.item]}。`;
+  const event=emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},text:dishUses.length?dishOriginText({dishUses},world):text,...(dishUses.length?{dishUses}:{}),
+   ...(world.mode==='validation'&&a.item==='meal'?{mvpMeal:{schemaVersion:1,kind:'ate',meal:1}}:{}),...(hall?{mvpHall:{kind:'ateAtTable'}}:{})});
+  notePersonalMeal(world,r,event,a.item,nutrition,before);
+  if(a.item==='meal')recoveryMeal(world,r,event,before);
   recordDirectEating(world,{at:world.minute,residentId:r.id,eventId:event.id,planId:r.activity!.planId,container:'person:'+r.id,item:a.item,quantity:1,nutrition,hungerRelief:before-r.hunger});return null;
  }
  if(a.type==='gather'){
@@ -497,12 +655,14 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
  }
  if(a.type==='plant'||a.type==='water'||a.type==='harvest'){
   const p=world.plots.find(v=>v.id===a.plotId);if(!p||p.ownerId!==r.id||distance(p.at,r.at)>1)return '田地位置或使用权已经变化';
+  if(a.fieldGeneration!==undefined&&world.frontierSeasons?.fields[p.id]?.generation!==a.fieldGeneration)return '原田地实例已变化';
   if(a.type==='water'&&Object.prototype.hasOwnProperty.call(a,'expectedInstanceId')&&(typeof a.expectedInstanceId!=='string'||a.expectedInstanceId!==agriculturePlot(world,p.id)?.instance?.id))return '所选灌溉实例已经变化';
   if(p.crop?.mvpCrop&&(a.type!=='water'||a.expectedInstanceId!==p.crop.mvpCrop.instanceId))return '新作物实例已变化或旧收获入口不支持';
   if(a.type==='plant'){
+   if(!canSowField(world,p.id,r.id))return '新播已超过原临时耕作权';
    if(p.crop)return '田里已有作物';
    if(!(def.data.seasons as string[]).includes(calendar(world.minute).season))return '这个季节不适合种植芜菁';
-   if(!has(r.inventory,def.cost??{seed:1}))return '没有实际种子';consume(r.inventory,def.cost??{seed:1});p.crop={definition,planted:world.minute,growth:0,wateredDay:-1,lastGrowthDay:Math.floor(world.minute/DAY)};registerPlantedCrop(world,p,null);r.skills.farming+=0.005;record(`${r.name}播下了芜菁种子。`);return null;
+   if(!has(r.inventory,def.cost??{seed:1}))return '没有实际种子';consume(r.inventory,def.cost??{seed:1});p.crop={definition,planted:world.minute,growth:0,wateredDay:-1,lastGrowthDay:Math.floor(world.minute/DAY)};noteFrontierLandChange(world,p);registerPlantedCrop(world,p,null);r.skills.farming+=0.005;noteLeasedFieldFact(world,p.id,record(`${r.name}播下了芜菁种子。`));return null;
   }
   if(!p.crop)return '田里还没有作物';
   if(a.type==='water'){
@@ -512,20 +672,28 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
    const name=world.definitions[p.crop.definition]?.data?.name;
    const cropName=typeof name==='string'&&name.trim()?name.trim():'作物';
    assertSoilWaterUnsettled(world,r.id,r.activity!,p.id);
-   consume(r.inventory,{water:1});p.crop.wateredDay=Math.floor(world.minute/DAY);const event=record(`${r.name}为田里的${cropName}浇了水。`);if(world.mvpSoil)event.soilWater={executionId:r.activity!.mvpWaterExecutionId!,plotId:p.id,actorId:r.id,amount:'30'};settleSoilWater(world,r.id,r.activity!,p.id,event.id);return null;
+   consume(r.inventory,{water:1});addFrontierIrrigation(world,p.id);p.crop.wateredDay=Math.floor(world.minute/DAY);const event=record(`${r.name}为田里的${cropName}浇了水。`);if(world.mvpSoil)event.soilWater={executionId:r.activity!.mvpWaterExecutionId!,plotId:p.id,actorId:r.id,amount:'30'};settleSoilWater(world,r.id,r.activity!,p.id,event.id);return null;
   }
   const cropDefinition=p.crop.definition,cropDef=world.definitions[cropDefinition];if(p.crop.growth<Number(cropDef.data.growthDays))return '作物尚未成熟';
   const item=(cropDef.data.output??'turnip') as keyof Inventory;
-  const amount=cropYieldAt(world,p,Number(cropDef.data.yield));
+  const amount=fieldCultivar(cropDefinition)?Number(cropDef.data.yield):cropYieldAt(world,p,Number(cropDef.data.yield));
   r.inventory[item]=(r.inventory[item]??0)+amount;
-  p.crop=null;retireCrop(world,p,'harvest');r.skills.farming+=.02;recordFieldHarvest(world,p.id,amount);
+  p.crop=null;noteFrontierLandChange(world,p,true);retireCrop(world,p,'harvest');r.skills.farming+=.02;recordFieldHarvest(world,p.id,amount);
   const event=record(`${r.name}收获了 ${amount} 份${names[item]}。`,world.scenario==='frontier'?'production':'action');
+  noteLeasedFieldFact(world,p.id,event);
   recordFoodFlow(world,{type:'source_added',action:'harvest',at:world.minute,residentId:r.id,eventId:event.id,planId:r.activity!.planId,container:'person:'+r.id,definition:cropDefinition,sourceId:p.id,output:{[item]:amount}});return null;
  }
  if(a.type==='cook'){
   if(!has(r.inventory,def.cost??{},a.quantity))return '烹饪需要实际芜菁与清水';
-  const inputs=foodFlowInputs(world,'person:'+r.id,def.cost??{},a.quantity);consume(r.inventory,def.cost??{},a.quantity);r.inventory.meal=(r.inventory.meal??0)+a.quantity*Number(def.data.yield);const event=record(`${r.name}在厨房做好 ${a.quantity} 份餐食。`);
-  recordFoodFlow(world,{type:'processed',action:'cook',at:world.minute,residentId:r.id,eventId:event.id,planId:r.activity!.planId,container:'person:'+r.id,definition,inputs,output:{meal:a.quantity*Number(def.data.yield)}});return null;
+  const cost=def.cost??{},inputs=foodFlowInputs(world,'person:'+r.id,cost,a.quantity);
+  const servings=a.quantity*Number(def.data.yield),name=a.dishName??'芜菁汤';
+  consume(r.inventory,cost,a.quantity);
+  r.inventory.meal=(r.inventory.meal??0)+servings;
+  const ingredients=Object.entries(cost).filter(([,n])=>n>0).map(([item,n])=>(n*a.quantity)+'份'+names[item]).join('、');
+  const kitchen=world.buildings.find(b=>b.id===r.inside)?.name??'厨房';
+  const event=record(world.frontierSeasons?`${r.name}在${kitchen}${ingredients?'用'+ingredients:''}做好 ${servings} 份「${name}」。`:`${r.name}在厨房做好 ${a.quantity} 份餐食。`,world.frontierSeasons?'production':'action');
+  if(world.frontierSeasons)recordDish(world,r,event,name,servings);
+  recordFoodFlow(world,{type:'processed',action:'cook',at:world.minute,residentId:r.id,eventId:event.id,planId:r.activity!.planId,container:'person:'+r.id,definition,inputs,output:{meal:servings}});return null;
  }
  if(a.type==='build'){
   const valid=buildAllowed(world,r,a,definition);if(!valid.ok||!valid.building)return valid.error??'无法建造';consume(r.inventory,def.cost??{});world.buildings.push(valid.building);r.knownBuildings.push(valid.building.id);r.skills.building+=0.1;record(`${r.name}用自己的材料完成了${valid.building.name}。`,'construction');return null;
@@ -544,14 +712,17 @@ function completeAtomic(world:World,r:Resident,a:Action,definition:string,elapse
   const offer=world.offers.find(o=>o.id===a.offerId);if(!offer||offer.status!=='open'||offer.expiresAt<=world.minute||offer.targetId!==r.id)return '报价已经失效';
   const other=world.residents.find(v=>v.id===offer.actorId);if(!other||!canContactSocialTarget(world,r,other))return '交易须有两位不同的实际在场当事人';
   if(!has(other.inventory,offer.give)||!has(r.inventory,offer.want))return '任一方的实际库存已不足';
-  routeFood(world,'person:'+other.id,'person:'+r.id,offer.give);routeFood(world,'person:'+r.id,'person:'+other.id,offer.want);transfer(other.inventory,r.inventory,offer.give);transfer(r.inventory,other.inventory,offer.want);other.revision++;offer.status='accepted';record(`${r.name}接受${other.name}的报价，双方当面交付了物品。`,'trade',[r.id,other.id]);return null;
+  const dishUses=exchangeDishes(world,other,r,offer.give.meal??0,offer.want.meal??0);
+  routeFood(world,'person:'+other.id,'person:'+r.id,offer.give);routeFood(world,'person:'+r.id,'person:'+other.id,offer.want);transfer(other.inventory,r.inventory,offer.give);transfer(r.inventory,other.inventory,offer.want);other.revision++;offer.status='accepted';const event=record(`${r.name}接受${other.name}的报价，双方当面交付了物品。`+(dishUses.length?dishOriginText({dishUses},world):''),'trade',[r.id,other.id]);if(dishUses.length)event.dishUses=dishUses;return null;
  }
  return '该行为尚未开放';
 }
 function observe(world:World,r:Resident){
  captureSeasonalKnowledge(world,r);
  if(!canObserve(world,r))return;
+ captureMvpPantryKnowledge(world,r);captureHallKnowledge(world,r);
  if(r.inside){for(const other of world.residents){if(other.id===r.id||!coLocated(world,r,other,10))continue;if(!r.knownPeople.includes(other.id))r.knownPeople.push(other.id);if(other.status==='dead'&&!world.graves.some(g=>g.personId===other.id)&&!deathProof(world,r,other.id,true))emitEvent(world,{kind:'death',actors:[other.id,r.id],place:{...other.at},witnesses:[r.id],text:`${r.name}在室内发现并确认了${other.name}的死亡。`});}return;}
+ observeBridges(world,r);
  observeFoodSources(world,r);
  observeGateDirections(world,r);
  const sign=visibleStreetDirectory(world,r);
@@ -578,12 +749,17 @@ function processActivity(world:World,r:Resident,minutes:number,actionFailures?:S
  }
  if(!r.activity)begin(world,r,minutes,actionFailures);
  const activity=r.activity;if(!activity)return;
+ if(immersed(world,r.id)&&activity.action.type!=='waterRescue'&&!(activity.action.type==='wait'&&activity.action.minutes===5&&!activity.action.mvpAtTable)){failure(world,r,'落水后原陆上行动已停止');return;}
+ if(activity.action.type==='waterRescue'){const problem=waterRescueReason(world,r,activity.action);if(problem){failure(world,r,problem);return;}}
  if(stopAgedGroundApproach(world,r,minutes)){failure(world,r,'原本可选的短程移动已不适宜');return;}
  if(selfCareTransportBlocked(world,r,activity.action)){failure(world,r,'须先实际结束原同行或护送，不能执行另行本人自理');return;}
+ if(activity.action.type==='childStay'){const reason=childStayTravelError(world,r,activity.action);if(reason){failure(world,r,reason);return;}}
+ if(activity.action.type==='industry'&&activity.action.evacuation){const reason=evacuationReason(world,r,activity.action);if(reason){failure(world,r,reason);syncAnimalTransport(world);return;}}
  if(travellingFamily(world,r.id)&&activity.action.type!=='wait'&&!isWaterSupportWithdrawal(activity.action)&&!isPregnancyWithdrawal(activity.action)&&!(activity.action.type==='familyRelocation'&&(activity.action.operation==='withdraw'||activity.action.operation==='decline'))){failure(world,r,'家庭同行期间须先实际停止同行，不能执行另行移动或工作');return;}
  if(world.mode==='formal'&&activity.action.type==='build'){failure(world,r,'旧的一次性建造已停用，请重新决定分阶段工程');return;}
  if(world.mode==='formal'&&(isSelfCareAction(activity.action)||knownAgeYears(r.bornAt,world.minute)===null)&&(!ageAllowsAction(world,r,activity.action)||isSelfCareAction(activity.action)&&!r.canExpress)){failure(world,r,'当前年龄、能力或本人自理权限已不支持继续执行');return;}
  if(r.status!=='alive'||!r.canDecide){failure(world,r,'当前身体或决定能力不支持继续执行');return;}
+ if(activity.action.type==='wait'&&activity.action.mvpAtTable===true&&!mvpHallDiningPlace(world,r)){failure(world,r,'当前没有可用的实际灶堂餐位');return;}
  if(activity.action.type==='mvpShelter'){
   const cutoff=shelterPlanDeadline(world,r);
   // Even if movement slows after acceptance, never convert a completed
@@ -608,18 +784,20 @@ function processActivity(world:World,r:Resident,minutes:number,actionFailures?:S
  if(activity.action.type==='shareFoodSource'){const error=foodSourceShareReason(world,r,activity.action);if(error){failure(world,r,error);return;}}
  if(activity.action.type==='personalFoodGift'){const error=personalFoodGiftTravelReason(world,r,activity.action);if(error){failure(world,r,error);return;}}
  if(activity.action.type==='adoption'){const error=adoptionReason(world,r,activity.action);if(error){failure(world,r,error);return;}}
+ if(activity.action.type==='mealProxy'){const error=mealProxyReason(world,r,activity.action);if(error){failure(world,r,error);return;}}
  if(activity.action.type==='adultPresence'){const error=adultPresenceReason(world,r,activity.action,true);if(error){failure(world,r,error);advanceAdultPresence(world);return;}}
  if(activity.action.type==='care'){
   const target=world.residents.find(v=>v.id===(activity.action as Extract<Action,{type:'care'}>).targetId);
   const error=careActionReason(world,r,activity.action,activity.path.length===0);
   if(!target||error){failure(world,r,error??'照护权限或紧急条件已经改变');return;}
  }
+ if(activity.action.type==='stationHome'&&activity.action.carriedChildId){const blocked=stationCarryProblem(world,r,activity.action);if(blocked){failure(world,r,blocked);return;}}
  if(activity.action.type==='familyRelocation'&&(activity.action.operation==='escort'||activity.action.operation==='returnChild')){const error=familyRelocationReason(world,r,activity.action);if(error){failure(world,r,error);syncFamilyEscorts(world);return;}}
  if(activity.action.type==='pregnancyPreparation'){const error=pregnancyReason(world,r,activity.action,false);if(error){failure(world,r,error);return;}}
  if(activity.action.type==='regionSurvey'){const error=regionSurveyReason(world,r,activity.action);if(error){failure(world,r,error);return;}}
  if(activity.action.type==='waterSupply'){const error=waterSupplyWorkReason(world,r,activity.action,minutes);if(error){failure(world,r,error);return;}}
  if(activity.action.type==='commons'){const error=commonsReason(world,r,activity.action);if(error){failure(world,r,error);return;}}
- if(activity.action.type==='sleep'&&!sleepBuilding(world,r,activity.action)){failure(world,r,activity.action.buildingId?'临时借床期限或使用权已经失效':'原住处的床位使用权已经失效');return;}
+ if(activity.action.type==='sleep'&&(!sleepBuilding(world,r,activity.action)||recoverySleepReason(world,r,activity.action))){failure(world,r,activity.action.buildingId?'临时借床期限或使用权已经失效':'原住处的床位使用权已经失效');return;}
  if(activity.action.type==='cook'&&activity.path.length===0&&activity.room?.mode!=='exit'){
   const b=cookingBuilding(world,r,activity),error=kitchenUseReason(world,r,b,world.minute-minutes,world.minute);
   if(error||!b||!same(b.door,r.at)){failure(world,r,error??'没有实际到达所选厨房');return;}
@@ -630,7 +808,18 @@ function processActivity(world:World,r:Resident,minutes:number,actionFailures?:S
   noteDisposableAgedDiningSeatDecline(world,r);failure(world,r,AGED_DINING_INVALID);return;
  }
  const shelterEntry=activity.action.type==='mvpShelter'?prepareNativeShelterEntry(world,r):null;
- const interior=moveInRoom(world,r,minutes);syncMedicalTransport(world);syncBodies(world);syncFamilyEscorts(world);if(interior.error){
+ if(activity.action.type==='mvpCookIngredients'&&hasMvpStoveWork(activity)){
+  const stove=mvpKitchenPlace(world,activity.action);
+  if(!stove||r.inside!==stove.building.id||r.roomAt?.x!==stove.at.x||r.roomAt.y!==stove.at.y||
+    r.at.x!==stove.building.door.x||r.at.y!==stove.building.door.y||activity.path.length||activity.room?.mode==='exit'){
+   failure(world,r,'原灶位已不可用或本人已经离开');return;
+  }
+ }
+ if(activity.action.type==='commons'&&activity.action.operation==='borrowFamilyBeds'){const error=guestCarryError(world,r,activity.action);if(error){failure(world,r,error);return;}}
+ const roomBefore=activity.trace&&!activity.trace.travelled&&r.roomAt?{room:r.inside,x:r.roomAt.x,y:r.roomAt.y}:null;
+ const interior=moveInRoom(world,r,minutes);
+ if(roomBefore&&(r.inside!==roomBefore.room||r.roomAt?.x!==roomBefore.x||r.roomAt?.y!==roomBefore.y))noteActivityProgress(world,r,activity,'travelled');
+ moveAccompaniedGuest(world,r);syncMedicalTransport(world);syncBodies(world);syncFamilyEscorts(world);if(interior.error){
   if(noteDisposableAgedDiningSeatDecline(world,r)){failure(world,r,AGED_DINING_INVALID);return;}
   // Only a live physical claim conflict creates this code; persisted text cannot
   // grant recovery. This output belongs to this step/draft, never to the save.
@@ -638,24 +827,26 @@ function processActivity(world:World,r:Resident,minutes:number,actionFailures?:S
    actionFailures?.push({actorId:r.id,planId:activity.planId,actionType:activity.action.type,code:interior.failureCode});
    if(activity.action.type==='talk')emitEvent(world,{kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:r.roomAt?{...r.roomAt}:null,text:`${r.name}的交谈未完成：${interior.error}。`});
   }
-  failure(world,r,interior.error);syncMedicalTransport(world);return;
+  failure(world,r,interior.error,undefined,activity.action.type==='mvpCookIngredients'&&interior.failureCode==='room_slot_contended');syncMedicalTransport(world);return;
  }
  if(r.activity!==activity)return;
  if(interior.moving){endDecisionProtection(world,r,'decision');return;}
  if(activity.path.length){
   let available=minutes*movementRate(world,r),progress=activity.travelProgress??0;
-  const canStep=activity.action.type==='health'&&activity.action.operation==='rescue'&&activity.action.evacuationDangerId?(from:Vec,to:Vec)=>distance(from,to)===1&&frontierRetreatStepAllowed(world,r)(from,to):activity.action.type==='frontierHazard'&&(activity.action.operation==='retreat'||activity.action.operation==='shelter')?frontierRetreatStepAllowed(world,r):(from:Vec,to:Vec)=>walkable(world,to,from);
+  const knownEntry=bridgeEntries(world,r);
+  const surveyGround=activity.action.type==='landRights'?partitionSurveyGround(world,activity.action):undefined;
+  const canStep=activity.action.type==='industry'&&activity.action.evacuation&&activity.action.phase==='delivery'?evacuationEdge(world,activity.action.evacuation.disasterId):activity.action.type==='health'&&activity.action.operation==='rescue'&&activity.action.evacuationDangerId?(from:Vec,to:Vec)=>distance(from,to)===1&&frontierRetreatStepAllowed(world,r)(from,to):activity.action.type==='frontierHazard'&&(activity.action.operation==='retreat'||activity.action.operation==='shelter')?frontierRetreatStepAllowed(world,r):(from:Vec,to:Vec)=>walkable(world,to,from);
   while(available>1e-9&&activity.path.length){const next=activity.path[0];
    if(activity.action.type==='health'){syncMedicalTransport(world);if(r.activity!==activity)return;const error=healthReason(world,r,activity.action);if(error){failure(world,r,error);syncMedicalTransport(world);return;}}
    if(activity.action.type==='move'&&stopAgedGroundApproachOnEdge(world,r,next,activity.planId)){
     failure(world,r,'原本可选的短程移动已不适宜');return;
    }
-   if(!canStep(r.at,next)){failure(world,r,'原路线出现阻挡，需要重新决定');return;}
+   if(!canStep(r.at,next)||knownEntry&&!knownEntry(r.at,next)||surveyGround&&!surveyGround(next)){failure(world,r,'原路线出现阻挡，需要重新决定',undefined,false,next);return;}
    endDecisionProtection(world,r,'decision');
    const duration=world.map.tiles[next.y*world.map.width+next.x]==='road'?.75:1,needed=(1-progress)*duration;
    if(available+1e-9<needed){progress+=available/duration;available=0;break;}
    const completedFrom={...r.at};
-   available-=needed;progress=0;r.at=activity.path.shift()!;r.inside=null;recordCompletedMovement(world,r.id,completedFrom,r.at);noteGroundTransportStep(world,r);
+   available-=needed;progress=0;r.at=activity.path.shift()!;r.inside=null;noteActivityProgress(world,r,activity,'travelled');recordCompletedMovement(world,r.id,completedFrom,r.at);noteGroundTransportStep(world,r);
    if(activity.action.type==='move'){
     noteMvpNativeMovePhase(world,r,completedFrom,activity.planId,activity.action.to);
     noteAgedGroundApproachEdge(world,r,completedFrom,r.at,activity.planId);
@@ -710,20 +901,52 @@ function processActivity(world:World,r:Resident,minutes:number,actionFailures?:S
  if(activity.action.type==='mvpAgedFruitEat'&&!workMvpNativeAgedEat(world,r,activity.action,minutes)){
   noteDisposableAgedDiningSeatDecline(world,r,undefined,undefined,'work-invalid');failure(world,r,activity.action.dining?AGED_DINING_INVALID:AGED_EAT_INVALID);return;
  }
+ if(activity.action.type==='lastWish'&&activity.action.operation==='prepareTree'){const error=workTreeRite(world,r,minutes);if(error){failure(world,r,error);return;}}
  if(activity.action.type==='mvpPreservation'){const problem=preservationReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}activity.mvpPreservationWorked=(activity.mvpPreservationWorked??0)+Math.min(minutes,activity.remaining);}
  if(activity.action.type==='mvpAgriculture'){const problem=agricultureReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}}
  if(isMvpSeedAction(activity.action)){const problem=mvpSeedReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}}
- if(isMvpKitchenAction(activity.action)){const problem=mvpKitchenReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}}
+ if(isMvpKitchenAction(activity.action)){
+  const problem=mvpKitchenReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}
+  if(activity.action.type==='mvpCookIngredients'&&!hasMvpStoveWork(activity))emitEvent(world,{
+   kind:'action',actors:[r.id],place:{...r.at},roomId:r.inside,roomAt:{...r.roomAt!},
+   text:`${r.name}在灶台开始烹制「${mvpDishName(activity.action)}」。`,mvpStove:mvpStoveFact(r,'started')
+  });
+ }
+ if(activity.action.type==='mvpWoodcraft'){const problem=mvpWoodcraftReason(world,r,activity.action,true);if(problem){failure(world,r,problem);return;}}
+ if((activity.action.type==='wait'||activity.action.type==='eat'&&hasMvpKitchen(world))&&activity.action.mvpAtTable===true&&!atMvpDiningPlace(r,mvpHallDiningPlace(world,r))){failure(world,r,'当前没有可用的实际灶堂餐位');return;}
  endDecisionProtection(world,r,'decision');
- if(activity.action.type==='sleep'){recordPregnancyRest(world,r,minutes);const rules=physiology(world,r);r.energy=Math.min(100,r.energy+minutes*rules.sleepEnergy);if(r.hunger<rules.sleepFedThreshold)r.health=Math.min(100,r.health+minutes*rules.sleepHealth);}
+ if(activity.action.type==='sleep'){recordPregnancyRest(world,r,minutes);const oldEnergy=r.energy,oldHealth=r.health,rules=physiology(world,r);r.energy=Math.min(100,r.energy+minutes*rules.sleepEnergy);if(r.hunger<rules.sleepFedThreshold)r.health=Math.min(100,r.health+minutes*rules.sleepHealth);recoverySleep(world,r,minutes,oldEnergy,oldHealth);}
+ if(activity.remaining>0&&activity.action.type!=='move')noteActivityProgress(world,r,activity,'worked');
  activity.remaining-=minutes;if(activity.remaining>0)return;
+ if(activity.action.type==='basinDeed'){
+  const a=activity.action,error=basinDeedReason(world,r,a,true)??(a.parcel==='field'?startBasinFarm(world,r,{type:'basinFarm',operation:'inspect'}):startBasinHome(world,r,{type:'basinHome',operation:'inspect'}));
+  if(error)failure(world,r,error);return;
+ }
+ if(activity.action.type==='basinFamily'&&activity.action.operation==='depart'){const error=handleFamilyCabin(world,r,activity.action);if(error)failure(world,r,error);return;}
+ if(activity.action.type==='basinHome'){const error=startBasinHome(world,r,activity.action);if(error)failure(world,r,error);return;}
+ if(activity.action.type==='basinFarm'){const error=startBasinFarm(world,r,activity.action);if(error)failure(world,r,error);return;}
+ if(activity.action.type==='basinQuarry'&&activity.action.operation!=='makeHammer'){const error=startQuarry(world,r,activity.action);if(error)failure(world,r,error);return;}
+ if(activity.action.type==='basinWood'){const error=startBasinTrip(world,r,activity.action);if(error)failure(world,r,error);return;}
  const error=complete(world,r,activity.action,activity.definition,minutes);if(error){failure(world,r,error);return;}
+ if(activity.action.type==='childStay'&&activity.action.operation==='carry'&&world.emergencyCare?.childStays?.some(s=>s.id===(activity.action as {stayId:string}).stayId&&s.status==='carrying'))return;
+ if(activity.action.type==='pregnancyPreparation'&&activity.action.operation==='bringBabyHome'&&world.pregnancyPreparation?.arrangements.some(c=>c.homeTrips?.some(t=>t.guardianId===r.id&&t.result==='carrying')))return;
  if(familyEscortContinues(world,r)||transportContinues(world,r)||activity.path.length||activity.room?.mode==='exit'||activity.action.type==='industry'&&activity.action.operation==='moveAnimal'&&world.industry?.animals.some(n=>n.id===(activity.action as import('../shared/industry.js').IndustryAction).animalId&&n.carrierId===r.id))return;
- if(world.mode==='formal'){
+ if(world.mode==='formal'||ordinaryMvpPhysiology(world)){
   const action=activity.action;
   const rest=action.type==='sleep'||action.type==='wait';
-  r.recentActions=[...(r.recentActions??[]).slice(-3),{type:action.type,at:world.minute,...(rest?{minutes:action.minutes,energy:Math.round(r.energy)}:{})}];
+  const history=[...(r.recentActions??[]),{type:action.type,at:world.minute,...(rest?{minutes:action.minutes,energy:Math.round(r.energy)}:{})}];
+  if(world.mode==='formal')r.recentActions=history.slice(-4);
+  else{
+   // Keep evidence of the latest actual sleep and pause even if many small
+   // gathering/other actions have occurred since. No intended/failed action
+   // is recorded, and these memories do not choose or schedule anything.
+   const sleep=history.filter(a=>a.type==='sleep').at(-1),wait=history.filter(a=>a.type==='wait').at(-1);
+   const retained=new Set(history.slice(-12));if(sleep)retained.add(sleep);if(wait)retained.add(wait);
+   for(const a of history){if(retained.size<=12)break;if(a!==sleep&&a!==wait)retained.delete(a);}
+   r.recentActions=history.filter(a=>retained.has(a));
+  }
  }
+ if(activity.trace)recordActionPhase(world,r,activity.action,activity.planId,activity.trace.step,'completed');
  settleAgencyAction(r,activity.planId);r.activity=null;r.revision++;world.revision++;
  if(!r.plan?.actions.length){r.plan=null;if(activity.action.type!=='outsideAid'||activity.action.operation!=='carryMail')r.decisionDue=world.minute;}
 }
@@ -742,22 +965,31 @@ export function stepWorld(world:World,minutes:number,options:{actionFailures?:St
  let left=minutes;
  while(exact!==undefined?world.minute<exact:left>0){
   const remaining=exact!==undefined?exact-world.minute:left,step=Math.min(1,remaining),previousDay=Math.floor(world.minute/DAY);
+  const traced=world.frontierSeasons||world.residents.some(r=>r.activity?.trace)?new Map<Resident,Activity>():undefined;
+  if(traced)for(const person of world.residents)if(person.activity?.trace)traced.set(person,person.activity);
+  const traceEventStart=world.events.length;
   const climateStart=world.minute,previousWeather=world.weather,ordinaryEnd=exact!==undefined&&step===remaining?exact:world.minute+step;
   const nextMinute=nextSpiritWeatherBoundary(world,climateStart,ordinaryEnd),dt=nextMinute===ordinaryEnd?step:nextMinute-climateStart;
-  world.minute=nextMinute;advanceMvpClimate(world,climateStart);const spiritWeather=advanceSpiritLegacyWeather(world,climateStart);
+  world.minute=nextMinute;advanceFrontierSeasons(world,climateStart);advanceMvpClimate(world,climateStart);const spiritWeather=advanceSpiritLegacyWeather(world,climateStart);
   for(const window of spiritWeatherWindows(world)){
    if(climateStart<window.start&&window.start<=world.minute)emitLedgerEvent(world,{kind:'system',actors:[],place:world.map.entrance,text:'此前安排的谷灵天气已在世界中开始：'+(window.condition==='rain'?'下雨。':'晴朗。')});
    if(climateStart<window.end&&window.end<=world.minute)emitLedgerEvent(world,{kind:'system',actors:[],place:world.map.entrance,text:'此次谷灵天气干预的游戏时间已结束。'});
   }
-  advanceMvpPreservation(world,climateStart);left-=dt;advanceFood(world);advanceCommons(world);syncFamilyEscorts(world);advanceFamilyRelocation(world,dt);beginRoomTick(world);syncMedicalTransport(world);
+  advanceMvpPreservation(world,climateStart);left-=dt;advanceFood(world);advanceCommons(world);syncFamilyEscorts(world);advanceFamilyRelocation(world,dt);advanceCabinAgreement(world);beginRoomTick(world);syncMedicalTransport(world);
+  advanceWaterRescue(world);
   const beforeRelief=new Map(world.residents.map(r=>[r.id,{hunger:r.hunger,energy:r.energy}]));
   for(const r of world.residents){if(!living(r)){
+    if(advanceQuarry(world,r,dt)||advanceBasinTrip(world,r,dt)||advanceBasinFarm(world,r,dt)||advanceBasinHome(world,r,dt))continue;
     if(world.mode==='formal'&&r.residency==='outside'&&(r.activity&&isSelfCareAction(r.activity.action)||r.plan?.actions.some(isSelfCareAction)))failure(world,r,'已经离开谷内，原本人自理安排停止');
     continue;
    }if(r.health<=0){recordDeath(world,r);continue;}
+   // A resident already in the hall may leave during this minute; retain
+   // what they actually saw before departing, including on older saves.
+   captureMvpPantryKnowledge(world,r);captureHallKnowledge(world,r);
    const hadChoice=!!(r.plan||r.activity);
    advanceMvpThirst(world,r,dt);
    processActivity(world,r,dt,options.actionFailures);
+   if(traced&&r.activity?.trace&&!traced.has(r))traced.set(r,r.activity);
    const bodyRules=physiology(world,r);r.hunger=Math.min(100,r.hunger+bodyRules.hungerPerMinute*dt);
    if(r.activity?.action.type!=='sleep'||r.activity.path.length||r.activity.room?.path.length)r.energy=Math.max(0,r.energy-bodyRules.energyPerMinute*dt);
    const protectedMinutes=options.decisionChoices&&(!hadChoice||r.lastFailure!==null)?protectedNeedMinutes(world,r,dt,()=>hasTimelySelfRescue(world,r,options.decisionChoices!(world,r))):0;
@@ -767,7 +999,7 @@ export function stepWorld(world:World,minutes:number,options:{actionFailures?:St
     if(r.decisionProtection?.endedAt===null)r.decisionProtection.prevented[source]+=drain[source]*protectedMinutes;
    }
    if(r.health<=0){recordDeath(world,r);continue;}
-   observe(world,r);learnDocks(world,r);noteMvpNativeObservationPhase(world,r);
+   if(!immersed(world,r.id)){observe(world,r);learnDocks(world,r);noteMvpNativeObservationPhase(world,r);}
   }
   advanceVisitorAidNeeds(world,!!options.decisionChoices);
   advanceVisitorJourneyNeeds(world,!!options.decisionChoices);
@@ -782,18 +1014,18 @@ export function stepWorld(world:World,minutes:number,options:{actionFailures?:St
   advanceHealth(world,dt);
   for(const r of healthPeople)recordProtectionLoss(r,'illnessOrInjury',(beforeHealth.get(r.id)??r.health)-r.health);
   syncAnimalTransport(world);
-  advanceLife(world,dt);syncBodies(world);
+  advanceLife(world,dt);advanceWaterRescue(world);advanceRecoveries(world);syncBodies(world);
   for(const r of world.residents){const before=beforeRelief.get(r.id);if(before)noteSurvivalRelief(world,r,before);settleDecisionProtection(world,r);}
   if(world.mode==='formal'){
-   advanceMigration(world);
+   advanceMigration(world);advanceWildIntake(world);
    advancePremises(world);advanceEconomy(world);
    advanceEmployment(world);advanceBusinessRelocations(world);
    advanceForeignTrade(world);advanceOutsideAid(world);
    advanceLandRights(world);advanceRegionSurveys(world);advanceConstruction(world);advanceBuildingMigrations(world);
    advanceEducation(world);
-   advanceIndustry(world);advanceFerries(world,dt);
+   advanceIndustry(world);advanceFerries(world,dt);reconcileFerryStabilizationKits(world,(r,reason)=>failure(world,r,reason));
    advanceProduction(world);
-   advanceCivic(world);advanceEmergencyCare(world);advanceAdultPresence(world);advancePersonalFoodGifts(world);advanceSocialAppointments(world);
+   advanceCivic(world);advanceEmergencyCare(world);advanceAdultPresence(world);advanceMealProxies(world);advancePersonalFoodGifts(world);advanceSocialAppointments(world);
    advancePublicDuties(world);
    advanceFunerary(world);advanceAdoption(world);advanceHousehold(world);advanceDebt(world);advanceSocial(world);advanceCulture(world);
    for(const plan of advanceLongCare(world))submitPlan(world,plan);
@@ -807,10 +1039,13 @@ export function stepWorld(world:World,minutes:number,options:{actionFailures?:St
    if(!spiritWeather)world.weather=naturalLegacyWeather(world,day);
    observeFormalRainEdge(world,previousWeather);
    const legacyRained=spiritLegacyRainDuringDay(world,previousDay,previousWeather);
-   for(const p of world.plots){if(!p.crop||p.crop.mvpCrop)continue;const def=world.definitions[p.crop.definition];if((def.data.seasons as string[]).includes(calendar(world.minute-1).season)&&(p.crop.wateredDay===previousDay||legacyRained))p.crop.growth=Math.min(Number(def.data.growthDays),p.crop.growth+1);p.crop.lastGrowthDay=day;}
+   const external=world.mvpBasin?.farm;
+   const fields=external?.crop&&external.crop.lastGrowthDay<day?[...world.plots,external]:world.plots;
+   for(const p of fields){if(!p.crop||p.crop.mvpCrop||fieldCultivar(p.crop.definition))continue;const def=world.definitions[p.crop.definition];if((def.data.seasons as string[]).includes(calendar(world.minute-1).season)&&(p.crop.wateredDay===previousDay||legacyRained))p.crop.growth=Math.min(Number(def.data.growthDays),p.crop.growth+1);p.crop.lastGrowthDay=day;}
    if(!world.production)for(const res of world.resources)if(!world.mvpResources?.renewal[res.id]&&res.regrowthDays>0&&res.amount<res.max&&world.minute-res.lastHarvest>=res.regrowthDays*DAY&&canRestoreSolidResource(world,res)){res.amount=Math.min(res.max,res.amount+1);res.lastHarvest=world.minute;}
   }
   reconcileMvpPreservation(world);
+  if(traced)closeReleasedActivities(world,traced,traceEventStart);
  }
  world.revision++;
  finishFormalRain?.();
@@ -909,10 +1144,10 @@ export function planStartError(world:World,plan:Plan):string|null{
  const preview=copyForSimulation(world);
  const actor=preview.residents.find(r=>r.id===plan.actorId);
  if(!actor)return '人物当前无法提交新决定';
- if(plan.actions.length===1&&(careSelfWithdrawal(preview,actor,plan.actions[0])||careExpressionWait(preview,actor,plan.actions[0])))return null;
+ if(plan.actions.length===1&&(careSelfWithdrawal(preview,actor,plan.actions[0])||careExpressionWait(preview,actor,plan.actions[0])||plan.actions[0].type==='wait'&&waterRecoveryChoice(preview,actor,plan.actions[0])))return null;
  if(plan.actions.some(a=>isBasicCareWithdrawal(preview,a)))return '这一次照护停止须是本人单独的当前有效决定';
  if(plan.actions.length===1&&expressiveTransportChoice(preview,actor,plan.actions[0]))return plan.actions[0].type==='health'?healthReason(preview,actor,plan.actions[0]):null;
- if(plan.actions.length===1&&isWaterSupportWithdrawal(plan.actions[0])&&plan.actions[0].type==='waterSupply')return waterSupplyWorkReason(preview,actor,plan.actions[0],0);
+ if(plan.actions.length===1&&plan.actions[0].type==='waterSupply'&&(isWaterSupportWithdrawal(plan.actions[0])||plan.actions[0].operation==='confirmRecoveryDrink'))return waterSupplyWorkReason(preview,actor,plan.actions[0],0);
  actor.plan=structuredClone(plan);actor.activity=null;actor.lastFailure=null;
  beginRoomTick(preview);
  processActivity(preview,actor,1);

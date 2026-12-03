@@ -1,5 +1,9 @@
 import {parsePrototypeDrawing} from './prototypes.js';
 import type {PrototypeDrawing,PrototypeSpec,PrototypeAsset,PrototypeTrial,PrototypeAction} from './prototypes.js';
+import {parseStorageDrawing} from './storage-prototype.js';
+import type {StorageDrawing,StorageSpec,StorageAction} from './storage-prototype.js';
+import {parseIrrigationDrawing} from './irrigation-prototype.js';
+import type {IrrigationDrawing,IrrigationSpec,IrrigationUse,IrrigationAction} from './irrigation-prototype.js';
 import {roofColors} from './building-art.js';
 import type {ToolKind} from './industry.js';
 import type {BuildingKind, Inventory} from './types.js';
@@ -11,18 +15,27 @@ type Roof=typeof roofColors[number];
 type Description={name:string;purpose:string};
 export type ToolDrawing=Description & {kind:'tool';tool:ToolKind;frame:'wood'|'plank';fitting:'stone'|'bar'|'fiber'|'cloth';reinforcement:number};
 export type BuildingDrawing=Description & {kind:'building';template:BuildingKind;width:number;height:number;roof:Roof;structure:keyof typeof structuralNames};
-export type Drawing=ToolDrawing|BuildingDrawing|PrototypeDrawing;
+export type Drawing=ToolDrawing|BuildingDrawing|PrototypeDrawing|StorageDrawing|IrrigationDrawing;
 export type DesignSpec=
- | PrototypeSpec
+ | PrototypeSpec | StorageSpec | IrrigationSpec
  | Omit<ToolDrawing,keyof Description> & {materials:Inventory;minutes:number;durability:number;level:number}
  | Omit<BuildingDrawing,keyof Description> & {materials:Inventory;minutes:number;capacity:number;definition:string};
 export interface ResidentDesign {
+ previousDesignId?:string;revisionNumber?:number;
  id:string;authorId:string;name:string;purpose:string;createdAt:number;createdIn:string;
  publication:{buildingId:string;at:number}|null;learnedBy:string[];spec:DesignSpec;
+ teaching?:Array<{lessonId:string;eventId:string;teacherId:string;learnerId:string;buildingId:string;at:number;minutes:number}>;
 }
-export interface DesignState {nextSerial:number;records:ResidentDesign[];prototypes?:PrototypeAsset[];trials?:PrototypeTrial[];}
+export interface DesignState {nextSerial:number;records:ResidentDesign[];prototypes?:PrototypeAsset[];trials?:PrototypeTrial[];irrigations?:IrrigationUse[];rackProjects?:import('./rack-installation.js').RackProject[];}
+export type BuildablePrototype=PrototypeSpec|StorageSpec|IrrigationSpec;
+export function buildablePrototype(spec:DesignSpec):spec is BuildablePrototype {
+ return spec.kind==='prototype'||spec.kind==='storage'||spec.kind==='irrigation';
+}
 export type DesignAction=
  | PrototypeAction
+ | StorageAction
+ | IrrigationAction
+ | import('./rack-installation.js').RackAction
  | {type:'design';operation:'draw';buildingId:string;kind:Drawing['kind'];drawing?:Drawing}
  | {type:'design';operation:'fabricate'|'publish'|'study';buildingId:string;designId:string}
  | {type:'design';operation:'equip';toolId:string};
@@ -38,6 +51,8 @@ export function parseDrawing(kind:Drawing['kind'],value:unknown):Drawing|null {
  if(!value||typeof value!=='object'||Array.isArray(value))return null;
  const d=value as Record<string,unknown>;
  if(kind==='prototype')return parsePrototypeDrawing(d);
+ if(kind==='storage')return parseStorageDrawing(d);
+ if(kind==='irrigation')return parseIrrigationDrawing(d);
  const fields=kind==='tool'?toolFields:buildingFields;
  if(Object.keys(d).some(k=>k!=='kind'&&!fields.includes(k))||(d.kind!==undefined&&d.kind!==kind)||!label(d.name,24)||!label(d.purpose,80))return null;
  const name=d.name.trim(),purpose=d.purpose.trim();

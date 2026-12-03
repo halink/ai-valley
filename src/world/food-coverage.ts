@@ -12,7 +12,8 @@ import {productionTarget,emergencyEstateOptions} from './production.js';
 import {movementRate} from './health.js';
 import {aboardFerry} from './ferry.js';
 import {passenger} from './medical-transport.js';
-import {distance,findPath} from './navigation.js';
+import {distance} from './navigation.js';
+import {findResidentPath} from './bridge-knowledge.js';
 import {DAY} from './time.js';
 
 type Route={target:Vec;duration:number;error?:string};
@@ -74,14 +75,14 @@ function stocks(w:World,r:Resident):Source[] {
 }
 
 /** Route to one real pickup, including indoor movement and every collection action. */
-function collectionMinutes(w:World,r:Resident,source:Source):number|null {
+function collectionStop(w:World,r:Resident,source:Source):{minutes:number;resident:Resident}|null {
  if(aboardFerry(w,r.id)||passenger(w,r.id))return null;
  // Health rule lookup can register a legacy default; isolate that small map only.
  const rate=movementRate({...w,definitions:{...w.definitions}},r);
  if(!(rate>0))return null;
  let current={...r,at:{...r.at},roomAt:r.roomAt?{...r.roomAt}:null},minutes=0;
  for(const [index,route] of source.routes.entries()){
-  const action=source.actions[index],path=findPath(w,current.at,route.target);if(path===null)return null;
+  const action=source.actions[index],path=findResidentPath(w,current,current.at,route.target);if(path===null)return null;
   const activity:Activity={planId:'food-coverage',action,startedAt:w.minute,remaining:route.duration,path,target:route.target,definition:w.activeDefinitions['action/routine'],travelProgress:0};
   const work=w.rooms?actionRoom(w,current,activity):null;
   // actionRoom also returns null when an indoor target has NO viable standing
@@ -102,10 +103,10 @@ function collectionMinutes(w:World,r:Resident,source:Source):number|null {
   }else {current.inside=null;current.roomAt=null;}
   minutes+=route.duration+1;
  }
- return minutes;
+ return {minutes,resident:current};
 }
 
-function foodLots(w:World,stock:Stock,availableAt:number):{lots:ReachableFoodLot[];unknown:boolean}{
+export function foodLots(w:World,stock:Stock,availableAt:number):{lots:ReachableFoodLot[];unknown:boolean}{
  const lots:ReachableFoodLot[]=[];let unknown=false;
  for(const item of edible){
   const start=lots.length;
@@ -164,8 +165,18 @@ export function usableFoodNutrition(lots:ReachableFoodLot[],rate:number,now:numb
  return total;
 }
 
-/** Conservative reserve: carried food plus at most ONE independently reachable
- * pickup. Do not add mutually competing trips, pending purchases or future help. */
+type FoodStop={source:Source;resident:Resident;minutes:number;lots:ReachableFoodLot[];unknown:boolean};
+function assessPickup(w:World,r:Resident,source:Source,elapsed:number):FoodStop|null {
+ const arrival=collectionStop(w,r,source);
+ if(!arrival)return null;
+ const minutes=elapsed+arrival.minutes,at=w.minute+minutes;
+ if(source.validUntil!==undefined&&at>=source.validUntil||source.requiresWholeStock&&source.stocks.some(s=>!wholeStockSurvives(w,s,at)))return null;
+ const stock=source.stocks.map(s=>foodLots(w,s,at+5)),lots=stock.flatMap(s=>s.lots);
+ return lots.length?{source,resident:arrival.resident,minutes,lots,unknown:stock.some(s=>s.unknown)}:null;
+}
+
+/** Count only food with a physical lot and a legal pickup. A second stop in a new frontier
+ * must be a distinct, already-owned parcel; it cannot spend a second public or family claim. */
 export function residentFoodCoverage(w:World,r:Resident):ResidentFoodCoverage {
  const dailyNeed=foodDailyNeed(w,r),needsCare=!r.canDecide||!r.canExpress||!ageAllowsAction(w,r,{type:'eat',item:'meal'});
  const result:ResidentFoodCoverage={residentId:r.id,dailyNeed,carriedNutrition:0,reachableNutrition:0,usableNutrition:0,days:0,lowFood:false,needsCare,unknownExpiry:false,sourceLabel:null,collectionMinutes:null,lots:[]};
@@ -175,16 +186,29 @@ export function residentFoodCoverage(w:World,r:Resident):ResidentFoodCoverage {
  const carried=foodLots(w,{containerId:'person:'+r.id,inventory:r.inventory},w.minute+5);
  result.lots=carried.lots;result.unknownExpiry=carried.unknown;result.carriedNutrition=carried.lots.reduce((n,l)=>n+l.nutrition,0);
  result.usableNutrition=usableFoodNutrition(carried.lots,dailyNeed/DAY,w.minute);
+ const options:FoodStop[]=[];
+ function compare(stops:FoodStop[]){
+  const candidates=[...carried.lots,...stops.flatMap(s=>s.lots)],usable=usableFoodNutrition(candidates,dailyNeed/DAY,w.minute);
+  const last=stops[stops.length-1];
+  if(usable<result.usableNutrition+1e-9&&!(result.collectionMinutes!==null&&Math.abs(usable-result.usableNutrition)<1e-9&&last.minutes<result.collectionMinutes))return;
+  result.lots=candidates;result.usableNutrition=usable;result.sourceLabel=stops.map(s=>s.source.label).join(' → ');result.collectionMinutes=last.minutes;
+  result.unknownExpiry=carried.unknown||stops.some(s=>s.unknown);
+  if(w.frontierSeasons)result.stops=stops.map(s=>({label:s.source.label,at:{...s.resident.at},minutes:s.minutes}));
+ }
  for(const source of stocks(w,r)){
-  // Non-food custody must not trigger a map search on every decision.
   if(!source.stocks.some(s=>edible.some(item=>(s.inventory[item]??0)>=1&&(w.food?.lots[s.containerId]?.[item]??[]).some(l=>l.quantity>0&&l.expiresAt>w.minute))))continue;
-  const minutes=collectionMinutes(w,r,source);if(minutes===null||source.validUntil!==undefined&&w.minute+minutes>=source.validUntil)continue;
-  if(source.requiresWholeStock&&source.stocks.some(s=>!wholeStockSurvives(w,s,w.minute+minutes)))continue;
-  const discovered=source.stocks.map(s=>foodLots(w,s,w.minute+minutes+5));
-  const candidates=[...carried.lots,...discovered.flatMap(s=>s.lots)],usable=usableFoodNutrition(candidates,dailyNeed/DAY,w.minute);
-  if(usable<=result.usableNutrition+1e-9)continue;
-  result.lots=candidates;result.usableNutrition=usable;result.sourceLabel=source.label;result.collectionMinutes=minutes;
-  result.unknownExpiry=carried.unknown||discovered.some(s=>s.unknown);
+  const stop=assessPickup(w,r,source,0);if(!stop)continue;
+  options.push(stop);compare([stop]);
+ }
+ if(w.frontierSeasons){
+  options.sort((a,b)=>a.minutes-b.minutes);
+  result.alternatives=options.map(s=>({label:s.source.label,at:{...s.resident.at},minutes:s.minutes,nutrition:s.lots.reduce((n,l)=>n+l.nutrition,0)}));
+  const ownedParcels=options.filter(s=>s.source.actions.every(a=>a.type==='production'&&a.operation==='collectEstate')).slice(0,4);
+  for(const first of options.slice(0,4))for(const parcel of ownedParcels){
+   if(first.source.stocks.some(a=>parcel.source.stocks.some(b=>a.containerId===b.containerId)))continue;
+   const next=assessPickup(w,first.resident,parcel.source,first.minutes);
+   if(next)compare([first,next]);
+  }
  }
  result.reachableNutrition=result.lots.reduce((n,l)=>n+l.nutrition,0);
  result.days=dailyNeed>0?result.usableNutrition/dailyNeed:0;result.lowFood=dailyNeed>0&&result.days<2-1e-9;
@@ -195,7 +219,7 @@ export function foodCoverageNote(coverage:ResidentFoodCoverage):string {
  if(coverage.accessBlocked==='medicalTransport')return '口粮提醒：本人正在被护送，暂不能独立进食，随身食品不计入当前可自主取食余量。结束护送和实际照护仍须另行执行。';
  if(coverage.needsCare)return '本人尚不能独立取食，需要实际照护者；不把别人的物资或未来援助算作已有口粮。';
  const days=Math.floor(coverage.days*100)/100;
- return `${coverage.lowFood?'口粮提醒：已核实的可达食物估算不足两天。':''}按本人日常消耗、批次保质期及取货路程，已核实口粮约${days}天${coverage.sourceLabel?`（随身食物及一处可自行领取的存货，取货约${Math.ceil(coverage.collectionMinutes!)}分钟）`:'（随身食物）'}。${coverage.unknownExpiry?'另有保质期未登记的食品，未计入。':''}这不是及时进食或获救的保证；不计未来产出、购物、他人私粮和未同意的援助。`;
+ return `${coverage.lowFood?'口粮提醒：已核实的可达食物估算不足两天。':''}按本人日常消耗、批次保质期及取货路程，已核实口粮约${days}天${coverage.sourceLabel?`（${coverage.stops?.length===2?'随身食物及依次可领取的两处存货':'随身食物及一处可自行领取的存货'}，取货约${Math.ceil(coverage.collectionMinutes!)}分钟）`:'（随身食物）'}。${coverage.unknownExpiry?'另有保质期未登记的食品，未计入。':''}这不是及时进食或获救的保证；不计未来产出、购物、他人私粮和未同意的援助。`;
 }
 
 export function settlementFoodCoverage(w:World):SettlementFoodCoverage {

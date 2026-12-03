@@ -43,5 +43,5 @@ static func seeds(value: Dictionary) -> String:
 	if value.is_empty(): return "三季公共种源观测暂缺"
 	var lines: PackedStringArray = ["三季公共种源（实际余量）"]
 	for seed in value.seedStock:
-		lines.append("%s %s 份 · %s" % [seed.name, str(seed.stock), "当季可播" if seed.canSow else "当前不可播"])
+		lines.append("%s %s 份 · %s" % [seed.name, str(int(seed.stock)), "当季可播" if seed.canSow else "当前不可播"])
 	return "\n".join(lines)

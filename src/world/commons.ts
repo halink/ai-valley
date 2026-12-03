@@ -9,7 +9,7 @@ import {physiologyDefaults} from '../shared/physiology.js';
 import {foodTransaction,foodValue} from './food.js';
 import {routeFood} from './food-routes.js';
 import {emitEvent} from './events.js';
-import {ageYears,DAY} from './time.js';
+import {knownAgeYears,ageYears,DAY} from './time.js';
 import {distance,findPath,same} from './navigation.js';
 import {aboardFerry} from './ferry.js';
 import {passenger} from './medical-transport.js';
@@ -35,12 +35,12 @@ export function commonsFoodContainer(a:Extract<CommonsAction,{operation:'takeFoo
 export function commonsWithdrawalLimit(w:World,r:Resident,a:Extract<CommonsAction,{operation:'takeFood'}>){return a.reserveId?w.civic?.reserves?.find(p=>p.id===a.reserveId)?.dailyNutrition??0:commonsFoodLimit(w,r);}
 /** Reserve existing residents first, even if they have never slept. Do not take
  * beds promised to patients, physically occupied, or already leased. */
-export function freeCommonsBed(w:World,r:Resident,b:Building):number|null {
+export function freeCommonsBed(w:World,r:Resident,b:Building,otherBed?:number):number|null {
  const taken=new Set<number>(),assigned=new Set<string>(),assignments=w.rooms?.beds[b.id]??{};
  for(const id of b.residents){const n=assignments[id];if(Number.isInteger(n)&&n>=0&&n<b.capacity&&!taken.has(n)){taken.add(n);assigned.add(id);}}
  for(const id of b.residents){if(assigned.has(id))continue;let n=0;while(taken.has(n))n++;taken.add(n);}
  const slots=roomLayout(w,b).slots.filter(s=>s.kind==='bed');
- for(const slot of slots){const n=Number(slot.key.slice(4));if(taken.has(n)||leasedBed(w,b.id,n))continue;
+ for(const slot of slots){const n=Number(slot.key.slice(4));if(n===otherBed||taken.has(n)||leasedBed(w,b.id,n))continue;
   if(w.rooms?.claims.some(c=>c.buildingId===b.id&&c.key===slot.key&&c.people.some(id=>id!==r.id)))continue;
   if(w.health?.transports.some(t=>t.buildingId===b.id&&t.bed===n&&t.phase==='carrying'))continue;
   if(n===0&&(w.health?.appointments.some(a=>a.buildingId===b.id&&a.status==='accepted'&&a.end>w.minute&&a.start<w.minute+DAY)||w.duties?.shifts.some(s=>s.buildingId===b.id&&s.role==='care'&&s.end>w.minute&&s.start<w.minute+DAY&&['booked','on-duty'].includes(s.status))))continue;
@@ -48,12 +48,46 @@ export function freeCommonsBed(w:World,r:Resident,b:Building):number|null {
   if(roomPath(roomLayout(w,b),roomLayout(w,b).entry,slot.at)===null)continue;return n;
  }return null;
 }
+type GuestAction=Extract<CommonsAction,{operation:'borrowFamilyBeds'}>;
+export function accompaniedGuest(w:World,r:Resident,a:GuestAction){
+ const p=w.residents.find(p=>p.id===a.childId);
+ if(!w.frontierSeasons||!p||r.status!=='alive'||p.status!=='alive'||r.residency!=='visitor'||p.residency!=='visitor'||r.homeId||p.homeId||!r.canDecide||!r.canExpress||(knownAgeYears(r.bornAt,w.minute)??-1)<18)return;
+ const age=knownAgeYears(p.bornAt,w.minute);
+ if(age===null||age>=6||p.guardianIds.length!==1||p.guardianIds[0]!==r.id||p.refusesCare||p.plan||p.activity||p.health<=0||r.health<=0||aboardFerry(w,p.id)||passenger(w,p.id))return;
+ if(w.familyRelocation?.agreements.some(c=>['accepted','travelling','paused','arrived'].includes(c.status)&&c.expiresAt>w.minute&&c.members.some(m=>m.personId===p.id)))return;
+ return p;
+}
+function sameGuestPlace(r:Resident,p:Resident){
+ return same(r.at,p.at)&&r.inside===p.inside&&(!r.inside||!!r.roomAt&&!!p.roomAt&&same(r.roomAt,p.roomAt));
+}
+/** The engine calls this after the guardian's real room or outdoor movement. */
+export function moveAccompaniedGuest(w:World,r:Resident){
+ const a=r.activity?.action;if(a?.type!=='commons'||a.operation!=='borrowFamilyBeds')return;
+ const p=accompaniedGuest(w,r,a);if(p){p.at={...r.at};p.inside=r.inside;p.roomAt=r.roomAt?{...r.roomAt}:null;}
+}
+export function guestCarryError(w:World,r:Resident,a:GuestAction){
+ const p=accompaniedGuest(w,r,a),b=lodge(w,a.buildingId);
+ if(!p||!b||!sameGuestPlace(r,p)||!same(r.at,b.door)||r.inside!==null&&r.inside!==b.id)return '须由已到共屋的实际监护人和未满六岁的孩子一起到桌台登记';
+ return null;
+}
 export function commonsReason(w:World,r:Resident,a:CommonsAction):string|null {
  if(!canUseCommons(w,r))return '本人当前不能独立使用共屋自助入口';
  const b=lodge(w,a.buildingId);if(!b||!r.knownBuildings.includes(b.id))return '尚无已知、完好的公共共屋使用权';
  if(!w.rooms)return '共屋实际室内位置尚未登记';
  if(a.receiptId!==commonsReceiptId(w,r))return '这次自助选择已经失效或完成，请本人重新决定';
  if(a.operation==='inspectFood')return null;
+ if(a.operation==='borrowFamilyBeds'){
+  const error=guestCarryError(w,r,a);if(error)return error;
+  const p=accompaniedGuest(w,r,a)!;
+  if(commonsStay(w,r)||commonsStay(w,p))return '已有有效借床，请先处理原安排';
+  // The family learns actual availability at the registration desk.
+  const table=roomLayout(w,b).slots.find(s=>s.key==='table');
+  if(r.inside===b.id&&r.roomAt&&table&&same(r.roomAt,table.at)){
+   const first=freeCommonsBed(w,r,b);
+   if(first===null||freeCommonsBed(w,p,b,first)===null)return '共屋目前没有两张可同时使用的空床，一家人仍在桌台，未登记任何床位';
+  }
+  return null;
+ }
  if(a.operation==='releaseBed')return commonsStay(w,r,b.id)?null:'本人没有仍有效的临时借床';
  if(a.operation==='borrowBed'){
   const home=w.buildings.find(p=>p.id===r.homeId&&p.condition>0&&p.residents.includes(r.id));
@@ -107,13 +141,18 @@ export function completeCommons(w:World,r:Resident,a:CommonsAction):string|null 
   }else if(a.operation==='donateFood'){
    r.inventory[a.item]!-=a.quantity;stock[a.item]=(stock[a.item]??0)+a.quantity;w.civic!.stores[b.id]=stock;w.economy!.treasuryStock[a.item]=(w.economy!.treasuryStock[a.item]??0)+a.quantity;inventory[a.item]=a.quantity;routeFood(w,'person:'+r.id,'public:'+b.id,inventory);
    text=`${r.name}自愿将自有${a.quantity}份${itemLabels[a.item]}实际交入${b.name}公共库存，保留原批次期限。`;
+  }else if(a.operation==='borrowFamilyBeds'){
+   const p=accompaniedGuest(w,r,a)!,first=freeCommonsBed(w,r,b)!,second=freeCommonsBed(w,p,b,first)!;
+   const expiresAt=Math.min(w.minute+DAY,...w.commons!.stays.filter(s=>(s.residentId===r.id||s.residentId===p.id)&&s.expiresAt>w.minute).map(s=>s.expiresAt));
+   for(const [guest,bed] of [[r,first],[p,second]] as const)w.commons!.stays.push({id:a.receiptId+':'+guest.id,residentId:guest.id,buildingId:b.id,bed,startedAt:w.minute,expiresAt,endedAt:null,reason:null});
+   text=`${r.name}亲自带${p.name}到${b.name}桌台，两人分别登记第${first+1}、${second+1}床，至世界第${expiresAt}分钟；仍为临时访客，幼儿继续由在场监护人照护。`;
   }else if(a.operation==='borrowBed'){
    const bed=freeCommonsBed(w,r,b)!,expiresAt=Math.min(w.minute+DAY,...w.commons!.stays.filter(s=>s.residentId===r.id&&s.expiresAt>w.minute).map(s=>s.expiresAt));
    w.commons!.stays.push({id:a.receiptId,residentId:r.id,buildingId:b.id,bed,startedAt:w.minute,expiresAt,endedAt:null,reason:null});
    text=`${r.name}按开拓公约在${b.name}登记临时借用第${bed+1}张真实空床，${Math.ceil(expiresAt-w.minute)}分钟后结束（交还重借不延长原期限）；原住处、财产、居留与监护关系不变，睡眠仍须本人另选并走到床边。`;
   }else {const s=commonsStay(w,r,b.id)!;s.endedAt=w.minute;s.reason='本人交还临时床位';text=`${r.name}亲自到${b.name}交还临时床位。`;}
   w.commons!.receipts.push({id:a.receiptId,residentId:r.id,buildingId:b.id,operation:a.operation,at:w.minute,inventory,nutrition,limit:reserve?.dailyNutrition??commonsFoodLimit(w,r),...(reserve?{reserveId:reserve.id}:{})});
-  emitEvent(w,{kind:'action',actors:[r.id],place:{...r.at},roomId:b.id,roomAt:{...r.roomAt!},text});return null;
+  emitEvent(w,{kind:a.operation==='borrowFamilyBeds'?'care':'action',actors:a.operation==='borrowFamilyBeds'?[r.id,a.childId]:[r.id],place:{...r.at},roomId:b.id,roomAt:{...r.roomAt!},text});return null;
  });
 }
 /** Read-only lower bound for the estate fallback: prove a local withdrawal and

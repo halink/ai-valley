@@ -11,7 +11,6 @@ import {prepareModelDecision} from './decisions.js';
 import {modelRequestPayload} from './model-completion.js';
 import {modelDigest,seasonalModelPolicy} from './seasonal-model-ledger.js';
 import {WorldStore} from './store.js';
-import {assertGodotWebExport,serveGodotWeb} from './godot-web.js';
 import {stepWorld,submitPlan} from '../world/engine.js';
 import {preservationStation} from '../world/mvp-preservation.js';
 import {PRESERVATION_COST,PRESERVATION_LIFE,PRESERVATION_WORK} from '../shared/mvp-preservation.js';
@@ -149,13 +148,11 @@ export async function runOfflineChoiceDemo(){
    choices:published.map(x=>x.public),branches};
  }finally{rmSync(dir,{recursive:true,force:true});}
 }
-export async function startOfflineChoiceDemoServer(options:{port:number;webRoot?:string}){
+export async function startOfflineChoiceDemoServer(options:{port:number}){
  if(!Number.isInteger(options.port)||options.port<0||options.port>65535)throw Error('offline_choice_demo_invalid_port');
- const web=options.webRoot===undefined?undefined:assertGodotWebExport(options.webRoot);
  // Runs once, prior to binding. Requests only read a bounded serialized value.
  const result=await runOfflineChoiceDemo(),body=JSON.stringify(result);
  const server=createServer((request,response)=>{
-  if(web&&serveGodotWeb(request,response,web))return;
   response.setHeader('Cache-Control','no-store');response.setHeader('X-Content-Type-Options','nosniff');
   response.setHeader('Content-Type','application/json; charset=utf-8');
   if(request.method==='GET'&&request.url===OFFLINE_CHOICE_DEMO_PATH){response.end(body);return;}

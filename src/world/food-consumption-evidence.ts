@@ -40,7 +40,7 @@ export interface FoodOwnershipReceipt {
 }
 /** A separate partial loss slice; older food flow collectors did not observe it. */
 export const FOOD_LOSS_COVERAGE='advance_food_spoilage_v1' as const;
-export const FOOD_LOSS_CONTAINER_TYPES=['person','estate','estate-stock','business','public','public-reserve','listing','aid','offer','shipment','orchard-stock','animal-stock','employment','craft','culture-prep','culture-food','family-stock','family-gift'] as const;
+export const FOOD_LOSS_CONTAINER_TYPES=['person','estate','estate-stock','business','public','public-reserve','listing','aid','offer','shipment','orchard-stock','animal-stock','employment','craft','culture-prep','culture-food','family-stock','family-gift','prototype-storage'] as const;
 export type FoodLossContainerType=typeof FOOD_LOSS_CONTAINER_TYPES[number];
 export interface FoodLossReceipt {type:'loss';cause:'spoilage';at:number;occurrence:number;containerType:FoodLossContainerType;container:string;amount:FoodFlowAmount;}
 

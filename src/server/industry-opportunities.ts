@@ -16,6 +16,7 @@ import type {IndustryAction,AnimalKind,ToolKind,StationKind,Livestock} from '../
 import {toolKits} from '../shared/industry.js';
 import {industryTarget,animalNames} from '../world/industry.js';
 import {livestockBreedingPlaceMatcher} from '../world/livestock-life.js';
+import {barnFeedCapacity,barnFeedDeliveryLimit,barnFeedStock} from '../world/barn-feed.js';
 import {stationNames} from '../world/industry-content.js';
 import {goods,itemLabels} from '../shared/items.js';
 import {availableCropKeys} from '../world/production.js';
@@ -80,6 +81,10 @@ export function industryOpportunities(w:World,r:Resident):FormalOpportunity[]{
   }
  }
  result.push(...pastureOpportunities(w,r));
+ if((r.inventory.fodder??0)>=1)for(const barn of w.buildings.filter(b=>b.kind==='barn'&&r.knownBuildings.includes(b.id)&&distance(b.door,r.at)<=12)){
+  const stored=barnFeedStock(w,barn.id),maximum=Math.min(barnFeedCapacity-stored,barnFeedDeliveryLimit,Math.floor(r.inventory.fodder!));
+  for(const quantity of new Set([1,maximum]))if(quantity>=1)add('stockBarnFeed.'+barn.id+'.'+quantity,`走进${barn.name}，在共用食槽实际投入自己的${quantity}份饲料（槽内${stored}/${barnFeedCapacity}份）。在栏且饥饿的牲畜随后逐只取食。`,{type:'industry',operation:'stockBarnFeed',buildingId:barn.id,feedQuantity:quantity});
+ }
  const tools=(Object.keys(toolKits) as ToolKind[]).filter(tool=>frontier||tool!=='spear');
  // Rank all locally known individuals, never truncate by insertion order. Missing
  // historical care times remain unknown and sort before recorded recent care.
@@ -96,11 +101,13 @@ export function industryOpportunities(w:World,r:Resident):FormalOpportunity[]{
  for(const n of animals){
   const name=animalName(n);
   if(n.ownerId!==r.id)continue;
-  for(const barn of w.buildings.filter(b=>b.kind==='barn'&&(b.id!==n.barnId||n.at)&&r.knownBuildings.includes(b.id)))add('moveAnimal.'+n.id+'.'+barn.id,`亲自把本人的${name}送进${barn.name}的畜栏，途中路阻会留下真实位置`,{type:'industry',operation:'moveAnimal',animalId:n.id,buildingId:barn.id});
+  const oldYard=w.industry.pastures?.find(p=>p.id===n.pastureId);
+  const departing=oldYard?.landRightId?.startsWith('pasture-lease:')?'leasedPasture.exit.':'moveAnimal.';
+  for(const barn of w.buildings.filter(b=>b.kind==='barn'&&(b.id!==n.barnId||n.at)&&r.knownBuildings.includes(b.id)))add(departing+n.id+'.'+barn.id,`亲自把本人的${name}送进${barn.name}的畜栏，途中路阻会留下真实位置`,{type:'industry',operation:'moveAnimal',animalId:n.id,buildingId:barn.id});
   for(const yard of w.industry.pastures??[]){
    if(n.pastureId===yard.id||!r.knownBuildings.includes(yard.barnId))continue;
    const at=yard.tiles.find(tile=>pastureTileFree(w,tile,n.id));
-   if(at)add('pasture.'+n.id+'.'+yard.id,`亲自把自有${name}带去放牧。牧场草量${Math.floor(yard.forage)}/${yard.capacity}，仍需要清水。`,{type:'industry',operation:'moveAnimal',animalId:n.id,buildingId:yard.barnId,pastureId:yard.id,at:{...at}});
+   if(at)add((yard.landRightId?.startsWith('pasture-lease:')?'leasedPasture.enter.':'pasture.')+n.id+'.'+yard.id,`亲自把自有${name}带去放牧。牧场草量${Math.floor(yard.forage)}/${yard.capacity}，仍需要清水。`,{type:'industry',operation:'moveAnimal',animalId:n.id,buildingId:yard.barnId,pastureId:yard.id,at:{...at}});
   }
   if(n.sex==='female'&&!n.pregnancy){
    const samePlace=livestockBreedingPlaceMatcher(w,n);

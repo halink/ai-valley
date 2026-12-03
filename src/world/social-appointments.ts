@@ -1,10 +1,11 @@
+import {findResidentPath} from './bridge-knowledge.js';
 import type {FormalOpportunity,Resident,World,Vec,WorldEvent} from '../shared/types.js';
 import type {SocialAppointment,SocialAppointmentAction,AppointmentKnowledge,SocialAppointmentArrivalFact} from '../shared/social-appointments.js';
 import {isSocialAppointmentStop} from '../shared/social-appointments.js';
 import {knownAgeYears} from './time.js';
 import {canObserve} from './knowledge.js';
 import {canContactSocialTarget} from './social-observation.js';
-import {distance,findPath,same,walkable} from './navigation.js';
+import {distance,same,walkable} from './navigation.js';
 import {roomLayout,roomPath} from '../shared/rooms.js';
 import {socialRoomAccess} from './relationships.js';
 import {travellingFamily,familyPassenger} from '../shared/family-relocation.js';
@@ -104,7 +105,7 @@ export function socialAppointmentReason(w:World,r:Resident,a:SocialAppointmentAc
  if(a.operation==='offer'){
   const p=person(w,a.personId),b=w.buildings.find(b=>b.id===a.buildingId);
   if(!Number.isSafeInteger(a.startsIn)||a.startsIn<30||a.startsIn>2880||!Number.isSafeInteger(a.windowMinutes)||a.windowMinutes<15||a.windowMinutes>120||typeof a.receiptId!=='string'||hasReceipt(w,receipt(a.receiptId)))return '约见限30–2880分钟后开始、15–120分钟窗口，旧提议不能重复';
-  if(!p||p.id===r.id||!contact(w,r,p)||!b||b.kind!=='lodge'||b.ownerId!=='commons'||b.condition<=0||!r.knownBuildings.includes(b.id)||!walkable(w,b.door)||findPath(w,r.at,b.door)===null)return '须与对方实际当面联系，并提出本人已知、可达的公共共屋门前地点';
+  if(!p||p.id===r.id||!contact(w,r,p)||!b||b.kind!=='lodge'||b.ownerId!=='commons'||b.condition<=0||!r.knownBuildings.includes(b.id)||!walkable(w,b.door)||findResidentPath(w,r,r.at,b.door)===null)return '须与对方实际当面联系，并提出本人已知、可达的公共共屋门前地点';
   if(personal(w,r).some(c=>active(c.known[r.id])&&w.minute<c.end))return '本人须先处理尚未结束的原约见，再提出新的约见';
   return null;
  }

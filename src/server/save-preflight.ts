@@ -1,3 +1,7 @@
+import {isFrontierModelWorld} from '../shared/frontier-spirit.js';
+import {validateFrontierSeasons} from '../world/frontier-seasons.js';
+import {validateRainwater} from '../world/rainwater.js';
+import {validateWetFootings} from '../world/road-wet-footing.js';
 import {assertOrdinaryFreshGenesisPath,hasOrdinaryFreshGenesisRecord,isOrdinaryFreshPendingPath,type OrdinaryFreshGenesisLease} from './ordinary-fresh-genesis.js';
 import {digestOrdinaryDue,readOrdinaryDevelopmentDue} from './ordinary-g2-development-due.js';
 import {stagedOrdinaryDevelopmentV3WorkActor,type prepareOrdinaryDevelopmentV3Minute} from './ordinary-g2-development-v3.js';
@@ -11,6 +15,7 @@ import {assertFormalBerryMirrorHeader} from './valley-spirit-formal-berry-author
 import {validateFormalRainProvenance} from '../world/formal-rain-provenance.js';
 import {validateMvpRooms} from '../world/mvp-rooms.js';
 import {validateMvpPantry} from '../world/mvp-pantry.js';
+import {validateMvpWoodcraft} from '../world/mvp-woodcraft.js';
 import {readSeasonalLedger,type SeasonalLedger} from './seasonal-model-ledger.js';
 import {validateSeasonalKnowledge} from '../world/mvp-seasonal-knowledge.js';
 import {validateMvpPreservation} from '../world/mvp-preservation.js';
@@ -24,6 +29,7 @@ import type {World} from '../shared/types.js';
  * Persistent callers still own the original save via their existing lifetime lock.
  */
 import {DatabaseSync} from 'node:sqlite';
+import {validateMvpBasin} from '../shared/mvp-basin.js';
 import {constants,closeSync,fstatSync,lstatSync,mkdtempSync,openSync,readSync,rmSync,writeSync,type BigIntStats} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -50,7 +56,7 @@ const spiritUsageFields=['requests','successes','failures','inputTokens','output
 function assertSpiritModelMetrics(value:Record<string,unknown>):void {
  const m=value.metrics;
  if(!record(m)||!['valleySpiritUsage','valleySpiritInFlight','valleySpiritUnmetered'].some(k=>owns(m,k)))return;
- if(value.mode!=='validation'||typeof value.id!=='string'||!value.id.startsWith('godot-mvp-')||owns(value,'mvpSeasonalModelVersion')||
+ if((!isFrontierModelWorld(value)&&(value.mode!=='validation'||typeof value.id!=='string'||!value.id.startsWith('godot-mvp-')))||owns(value,'mvpSeasonalModelVersion')||
   spiritUsageFields.some(k=>!safeCount(m[k])))fail('save_invalid_valley_spirit_model_metrics');
  const pending=m.valleySpiritInFlight,hasPending=owns(m,'valleySpiritInFlight');
  if(hasPending&&(!record(pending)||Object.keys(pending).sort().join(',')!=='model,requestNumber'||typeof pending.model!=='string'||!pending.model||pending.model.length>128||
@@ -96,7 +102,11 @@ function assertWorldCompatibilityInternal(value:unknown,allowMvpSpiritEffectFixt
  }else if(value.schemaVersion!==1)fail('save_unsupported_world_schema');
  else if(owns(value,'mvpSeasonalModelVersion'))fail('save_seasonal_model_schema');
  try{validateMvpPreservation(value as unknown as World);}catch{fail('save_invalid_mvpPreservation');}
+ try{validateFrontierSeasons(value as unknown as World);}catch{fail('save_invalid_frontier_seasons');}
+ try{validateRainwater(value as unknown as World);}catch{fail('save_invalid_rain_collector');}
+ try{validateWetFootings(value as unknown as World);}catch{fail('save_invalid_road_wet_footing');}
  try{validateMvpPantry(value as unknown as World);}catch{fail('save_invalid_mvpPantry');}
+ try{validateMvpWoodcraft(value as unknown as World);}catch{fail('save_invalid_mvpWoodcraft');}
  if(privateEating&&!exactDisposableEating(value as unknown as World,privateEating))fail('save_disposable_invalid_aged_eating');
  if(Array.isArray(value.residents))for(const r of value.residents){
   if(!record(r))continue;
@@ -152,6 +162,7 @@ function assertWorldCompatibilityInternal(value:unknown,allowMvpSpiritEffectFixt
  if(!owns(value,'ledgerVersion')&&(!Array.isArray(value.events)||!Array.isArray(value.processed)))
   fail('save_missing_inline_ledger');
  const world=value as unknown as World;
+ try{validateMvpBasin(world);}catch{fail('save_invalid_mvpBasin');}
  try{validateValleySpiritEffects(world);}catch{fail('save_invalid_valley_spirit_effects');}
  try{validateFormalRainProvenance(world);}catch{fail('save_invalid_formalRainProvenance');}
  if(hasMvpSpiritEffects(world.mvpClimate)||hasMvpSpiritEffectEvents(world.events)){

@@ -2,7 +2,7 @@ import type {Inventory} from './types.js';
 export type Subject='farming'|'building'|'care';
 export interface EducationAction {
  type:'education';operation:'post'|'enroll'|'sponsor'|'withdrawSponsor'|'withdraw'|'cancel'|'teach'|'study';
- lessonId?:string;buildingId?:string;subject?:Subject;startsIn?:number;windowMinutes?:number;
+ lessonId?:string;buildingId?:string;subject?:Subject;designId?:string;startsIn?:number;windowMinutes?:number;
  fee?:number;capacity?:number;learnerId?:string;fundingId?:string;minutes?:number;
 }
 export interface Enrollment {
@@ -14,7 +14,7 @@ export interface TuitionOffer {
  id:string;learnerId:string;payerId:string;account:string;amount:number;
  offeredAt:number;expiresAt:number;status:'offered'|'used'|'withdrawn'|'expired';
 }
-export interface Lesson {endKnownBy?:string[];
+export interface Lesson {endKnownBy?:string[];designId?:string;
  id:string;teacherId:string;buildingId:string;subject:Subject;definition:string;
  postedAt:number;start:number;end:number;endedAt:number|null;status:'scheduled'|'cancelled'|'finished';reason:string|null;
  fee:number;capacity:number;teacherSkill:number;minutes:number;gain:number;materials:Inventory;materialsUsed:boolean;

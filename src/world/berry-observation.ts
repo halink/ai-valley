@@ -19,14 +19,14 @@ export function canContactBerry(w:World,r:Resident,s:Resource){
 }
 /** Ordinary adjacency may stop on the wrong side of a fence. Search actual
  * legal standing tiles instead; never require walking onto the plant. */
-export function berryApproachPath(w:World,start:Vec,s:Resource):Vec[]|null {
- const path=findPath(w,start,s.at,true);
+export function berryApproachPath(w:World,start:Vec,s:Resource,canStep?:(from:Vec,to:Vec)=>boolean):Vec[]|null {
+ const path=findPath(w,start,s.at,true,Infinity,canStep);
  if(path===null||berryContactEdge(w,path.at(-1)??start,s))return path;
  let best:Vec[]|null=null;
  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
   const at={x:s.at.x+dx,y:s.at.y+dy};
   if(!walkable(w,at,at)||!berryContactEdge(w,at,s))continue;
-  const candidate=findPath(w,start,at);
+  const candidate=findPath(w,start,at,false,Infinity,canStep);
   if(candidate!==null&&(best===null||candidate.length<best.length))best=candidate;
  }
  return best;

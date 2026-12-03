@@ -1,4 +1,4 @@
-import type {Item} from './types.js';
+import type {Item,Vec} from './types.js';
 
 /** A read-only nutritional estimate, not a promise to obtain or eat the food. */
 export interface ReachableFoodLot {
@@ -14,6 +14,8 @@ export interface ReachableFoodLot {
 }
 export interface ResidentFoodCoverage {
   residentId:string;
+  stops?:Array<{label:string;at:Vec;minutes:number}>;
+  alternatives?:Array<{label:string;at:Vec;minutes:number;nutrition:number}>;
   dailyNeed:number;
   carriedNutrition:number;
   reachableNutrition:number;

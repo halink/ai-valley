@@ -6,7 +6,7 @@ import {socialToneChoices} from './social-tone-choices.js';
 import {barterTerms,validBarterTerms} from '../shared/barter.js';
 import {isPersonalFoodGiftStop} from '../shared/personal-food-gifts.js';
 import {directFoodChoices} from './direct-food-choices.js';
-import {isRescueDecision} from '../shared/health.js';
+import {isFerryStabilization,isRescueDecision} from '../shared/health.js';
 import {isLastWishWithdrawal} from '../shared/last-wishes.js';
 import {isPregnancyWithdrawal} from '../shared/pregnancy-preparation.js';
 import {isWaterSupportWithdrawal} from '../shared/water-support.js';
@@ -14,14 +14,17 @@ import {parseLandRightsChoice} from '../world/land-rights.js';
 import {premisesFields,parsePremisesChoice} from './premises-opportunities.js';
 import {parseDesignChoice} from './design-opportunities.js';
 import {goods,itemLabels} from '../shared/items.js';
-import {mvpCookingIngredientKeys,mvpCookYield,validMvpIngredients} from '../world/mvp-pantry.js';
+import {mvpCookingIngredientKeys,mvpCookYield,mvpKitchenDuration,validMvpIngredients,validMvpDishName,mvpDishName} from '../world/mvp-pantry.js';
+import {mvpSeedDuration,mvpSeedQuantity} from '../world/mvp-seeds.js';
 import {educationChoiceFields,parseEducationChoice} from './education-opportunities.js';
 import type {Action, DecisionContext, Inventory, Item, ModelDecision, Vec} from '../shared/types.js';
 import {ageAllowsChoice} from '../world/family.js';
 import {DAY} from '../world/time.js';
 import {economyChoiceFields,parseEconomyChoice} from './economy-opportunities.js';
 import {civicChoiceFields,parseCivicChoice} from './civic-opportunities.js';
+import {fieldFoodTermKeys,validFieldFoodTerm} from '../shared/field-food-plan.js';
 import {employmentChoiceFields,parseEmploymentChoice} from './employment-opportunities.js';
+import {employmentShiftLabel,employmentTermsLabel} from '../world/employment.js';
 import {foreignChoiceFields,parseForeignChoice} from './foreign-opportunities.js';
 import {constructionChoiceFields,parseConstructionChoice} from './construction-opportunities.js';
 
@@ -30,29 +33,27 @@ const itemNames=itemLabels;
 const resourceNames={tree:'木材',rock:'石料',bush:'浆果',spring:'清水'};
 const manhattan=(a:Vec,b:Vec)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
 const count=(c:DecisionContext,item:Item)=>c.actor.inventory[item]??0;
-/** One bounded, parameterized choice per kitchen operation; combinations are the resident's, not recipes. */
+/** One parameterized choice per operation: availability, not a reserve quota. */
 function kitchenChoices(c:DecisionContext):ActionChoice[]{
  const kitchen=c.mvpKitchen;if(!kitchen)return [];
- const caps=(items:readonly Item[],inventory:Inventory|null):Inventory=>Object.fromEntries(items
-  .map(item=>[item,inventory===null?12:Math.min(12,Math.floor(inventory[item]??0))] as const)
+ const caps=(items:readonly Item[],inventory:Inventory):Inventory=>Object.fromEntries(items
+  .map(item=>[item,Math.floor(inventory[item]??0)] as const)
   .filter(([,n])=>Number.isSafeInteger(n)&&n>0));
  const describe=(limits:Inventory)=>Object.entries(limits).map(([key,n])=>`${itemNames[key as Item]} ${key}:${n}`).join('、');
  const result:ActionChoice[]=[];
  const pantry=kitchen.pantry;
  if(pantry){
-  const limits=caps(pantry.ingredients,pantry.stock);
-  if(Object.keys(limits).length)result.push({id:'mvp.ingredients.take',label:`去灶堂领取本人自行选择的食材（填 ingredients，每次总量 1–12 份；${pantry.stock===null?'这些是已知曾备的食材种类及单次上限，当前余量未知，实际余量到场核实':'本人现场所见可领取种类及单次上限'}：${describe(limits)}；领取不等于烹饪或进食）`,action:{type:'mvpTakeIngredients',ingredients:{}},chooseIngredients:limits});
+  const limits=caps(pantry.ingredients,pantry.stock??pantry.lastSeen?.stock??pantry.initial);
+  const source=pantry.stock!==null?'本人现场所见公共余量':pantry.lastSeen?'本人上次亲见公共余量，当前未知，到场核实':'仅知开局储备，当前余量未知，到场核实';
+  if(Object.keys(limits).length)result.push({id:'mvp.ingredients.take',label:`去灶堂领取本人自行选择的食材（填 ingredients；${source}：${describe(limits)}；按实际需求自定数量，至少劳作5分钟、大批每份1分钟；领取不等于进食）`,action:{type:'mvpTakeIngredients',ingredients:{}},chooseIngredients:limits});
  }
  const limits=caps(mvpCookingIngredientKeys,c.actor.inventory);
- // Could any combination of at most 12 actual portions produce a serving?
- // Compute the bound, not a suggested or preselected recipe.
- let portions=12,nutrition=0;
- for(const item of Object.keys(limits).map(key=>key as Item).sort((a,b)=>goods[b].food-goods[a].food)){
-  const n=Math.min(limits[item]!,portions);portions-=n;nutrition+=goods[item].food*n;
- }
+ // Check only whether a feasible combination can yield a serving. A huge
+ // number in a held stock is not multiplied beyond what this gate needs.
+ const nutrition=Object.keys(limits).map(key=>key as Item).reduce((sum,item)=>sum+Math.min(limits[item]!,goods.meal.food)*goods[item].food,0);
  if(nutrition>=goods.meal.food){
   const values=Object.keys(limits).map(key=>`${key}每份营养${goods[key as Item].food}`).join('、');
-  result.push({id:'mvp.ingredients.cook',label:`去灶堂用本人自有食材自由烹饪（填 ingredients，最多12份食材；可用种类及单次上限：${describe(limits)}；${values}；任意搭配，餐食数=总营养÷${goods.meal.food}向下取整，须产出1–6份餐食，水可选；不自动进食）`,action:{type:'mvpCookIngredients',ingredients:{}},chooseIngredients:limits});
+  result.push({id:'mvp.ingredients.cook',label:`去灶堂用实际自有食材自由烹饪（填 ingredients 和自取菜名 dishName；本人已有：${describe(limits)}；${values}；任意搭配，餐食数=总营养÷${goods.meal.food}向下取整、至少1份，每份耗20分钟，水可选；不自动进食）`,action:{type:'mvpCookIngredients',ingredients:{}},chooseIngredients:limits});
  }
  return result;
 }
@@ -64,10 +65,11 @@ function kitchenChoices(c:DecisionContext):ActionChoice[]{
  * This phase-two vocabulary is explicitly bound to routine/crop/meal version 1.
  */
 export function buildChoices(c:DecisionContext):ActionChoice[]{
+ if(c.formal?.waterRecoveryOnly)return [{id:'wait.water-recovery',label:'暂缓作出回应，5分钟后再看',action:{type:'wait',minutes:5}},...c.formal.opportunities.filter(c=>c.action.type==='waterSupply'&&['confirmRecoveryDrink','revokeAssist'].includes(c.action.operation))];
  if(c.formal?.careWithdrawalOnly)return [{id:'wait.care-expression',label:'暂不停止这一次照护，15分钟后仍可表达撤回；不授予新的同意或其他行动权限',action:{type:'wait',minutes:15}},...c.formal.opportunities.filter(c=>c.id.startsWith('care.stop.')||c.action.type==='health'&&['cancelRescue','declineRescue'].includes(c.action.operation))];
  if(c.formal?.expressiveEvacuationOnly)return [{id:'wait.ground-expression',label:'暂不表示停止，稍后仍可表达拒绝；不授权任何其他行动',action:{type:'wait',minutes:15}},...c.formal.opportunities.filter(c=>c.action.type==='health'&&['cancelRescue','declineRescue'].includes(c.action.operation))];
- if(c.formal?.familyTravelling)return [{id:'wait.family-travel',label:'继续本人已接受的家庭同行15分钟，保留随时撤回的权利',action:{type:'wait',minutes:15}},...c.formal.opportunities.filter(c=>c.action.type==='familyRelocation'&&c.action.operation==='withdraw'||isWaterSupportWithdrawal(c.action)||isPregnancyWithdrawal(c.action)||isLastWishWithdrawal(c.action)||isSocialAppointmentStop(c.action)||isPersonalFoodGiftStop(c.action))];
- if(c.formal?.passenger)return [{id:'wait.transport',label:'作为乘员暂时等待15分钟，保留随时停止护送的权利',action:{type:'wait',minutes:15}},...c.formal.opportunities.filter(c=>c.action.type==='health'&&c.action.operation==='cancelRescue'||isWaterSupportWithdrawal(c.action)||isPregnancyWithdrawal(c.action)||isLastWishWithdrawal(c.action)||isSocialAppointmentStop(c.action)||isPersonalFoodGiftStop(c.action))];
+ if(c.formal?.familyTravelling)return [{id:'wait.family-travel',label:'继续本人已接受的家庭同行15分钟，保留随时撤回的权利',action:{type:'wait',minutes:15}},...c.formal.opportunities.filter(c=>c.action.type==='familyRelocation'&&c.action.operation==='withdraw'||isWaterSupportWithdrawal(c.action)||isPregnancyWithdrawal(c.action)||isLastWishWithdrawal(c.action)||isSocialAppointmentStop(c.action)||isPersonalFoodGiftStop(c.action)||c.action.type==='mealProxy'&&c.action.operation==='withdraw')];
+ if(c.formal?.passenger)return [{id:'wait.transport',label:'作为乘员暂时等待15分钟，保留随时停止护送的权利',action:{type:'wait',minutes:15}},...c.formal.opportunities.filter(c=>c.action.type==='health'&&c.action.operation==='cancelRescue'||isWaterSupportWithdrawal(c.action)||isPregnancyWithdrawal(c.action)||isLastWishWithdrawal(c.action)||isSocialAppointmentStop(c.action)||isPersonalFoodGiftStop(c.action)||c.action.type==='mealProxy'&&c.action.operation==='withdraw')];
  if(c.foreign)return c.foreign.choices;
  if(c.outside)return c.outside.choices;
  if(c.formal?.unknownAgeSelfCare){
@@ -82,7 +84,7 @@ export function buildChoices(c:DecisionContext):ActionChoice[]{
  // MVP residents choose their own time just as formal residents do.
  // This changes the vocabulary, not scheduling or the rule-demo policy.
  if(c.formal||c.mvpDrinking){
-  rest.push({id:'wait.duration',label:'原地停留（填写本人决定的 minutes，1–720分钟）',action:{type:'wait',minutes:0},chooseDuration:true});
+  rest.push({id:'wait.duration',label:`原地停留（填写本人决定的 minutes，1–720分钟${c.mvpReserve?'；时间继续，不恢复体力':''}）`,action:{type:'wait',minutes:0},chooseDuration:true});
   if(home&&home.observed?.ownBed!==false&&c.formal?.hasBed!==false){
    const distance=manhattan(home.door,c.actor.at);
    rest.push({id:'sleep.duration',label:`${home.observed?'到自己的床上睡觉':'按登记住处尝试回自己的床睡觉，屋况和床位尚待核实'}${distance?`（距家至少${distance}格，路程另计）`:''}，填写本人决定的 minutes（1–720分钟）`,action:{type:'sleep',minutes:0},chooseDuration:true});
@@ -97,11 +99,12 @@ export function buildChoices(c:DecisionContext):ActionChoice[]{
  // Cap and rotate the COMPLETE own-food list before category compaction.
  // With at most four eat rows, the following cook row fits within the basic
  // 32 slots even when every other basic category is full (31 preceding rows).
- food.push(...directFoodChoices(c));
+ const carriedFood=directFoodChoices(c);
+ food.push(...carriedFood);
  const hall=c.buildings.find(b=>b.kind==='lodge'&&(!b.observed||b.observed.condition>0)&&b.ownerId==='commons');
  const kitchen=c.mvpDrinking?(hall?.id===MVP_HALL?hall:home??hall):home??hall;
  const seenSeasonalKitchen=c.mvpSingleStep&&c.mvpSeasonal?.hall?.preserverInstalled!=null&&kitchen?.id===c.mvpSeasonal.hall.id;
- if(!c.mvpKitchen&&(!c.mvpSingleStep||seenSeasonalKitchen)&&kitchen&&count(c,'turnip')>=2&&count(c,'water')>=1)add(food,'cook.1',`${kitchen.observed||seenSeasonalKitchen?`去${kitchen.name}的厨房`:`按已知地址尝试去${kitchen.name}的厨房，屋况与工位须核实，`}做1份餐食（2芜菁、1水）`,{type:'cook',quantity:1,buildingId:kitchen.id});
+ if(!c.mvpKitchen&&(!c.mvpSingleStep||seenSeasonalKitchen)&&kitchen&&count(c,'turnip')>=2&&count(c,'water')>=1)add(food,'cook.1',`${kitchen.observed||seenSeasonalKitchen?`去${kitchen.name}的厨房`:`按已知地址尝试去${kitchen.name}的厨房，屋况与工位须核实，`}做1份餐食（2芜菁、1水）${c.frontierSupply?'，可填写 dishName 为这锅菜取名':''}`,{type:'cook',quantity:1,buildingId:kitchen.id,...(c.frontierSupply?{dishName:'芜菁汤'}:{})});
  const gathering=group();
  const nearestResources=[...c.resources].filter(r=>r.amount>0&&!r.waterBlocked&&(!c.formal||c.formal.age>=18||r.kind==='bush'||r.kind==='spring')).sort((a,b)=>manhattan(a.at,c.actor.at)-manhattan(b.at,c.actor.at)||a.id.localeCompare(b.id));
  // Formal sources have their own evidence-based opportunity menu. The small
@@ -119,13 +122,23 @@ export function buildChoices(c:DecisionContext):ActionChoice[]{
  for(let i=0;i<4;i++)for(const [index,kind] of sourceKinds.entries()){
   const r=sources[index][i];if(!r)continue;
   const quantity=Math.min(3,Math.floor(r.amount));
-  if(c.mvpDrinking&&(kind==='bush'||kind==='fruit'||kind==='spring'))gathering.push({id:`gather.${r.id}`,label:`去(${r.at.x},${r.at.y})采集${kind==='fruit'||r.foodItem==='fruit'?'水果':resourceNames[kind]}，填写本人决定的 quantity（1–${quantity} 整份；路线和余量须执行时核实）`,action:{type:'gather',resourceId:r.id,quantity},chooseQuantity:quantity});
+  if(c.mvpDrinking&&(kind==='bush'||kind==='fruit'||kind==='spring'||kind==='tree'&&c.mvpWoodcraft?.personal))gathering.push({id:`gather.${r.id}`,label:`去(${r.at.x},${r.at.y})采集${kind==='fruit'||r.foodItem==='fruit'?'水果':resourceNames[kind]}，填写本人决定的 quantity（${kind==='tree'&&c.mvpWoodcraft?.personal?'本人已有'+count(c,'wood')+'份木材，':''}1–${quantity} 整份；路线和余量须执行时核实）`,action:{type:'gather',resourceId:r.id,quantity},chooseQuantity:quantity});
   else add(gathering,`gather.${r.id}`,`去(${r.at.x},${r.at.y})采集${quantity}份${kind==='fruit'||r.foodItem==='fruit'?'水果':resourceNames[kind]}（路线和余量须执行时核实）`,{type:'gather',resourceId:r.id,quantity});
  }
  const seedWork=group();
  if(c.mvpSeeds){
-  if(c.mvpSeeds.stock===null||c.mvpSeeds.stock>0)add(seedWork,'mvp.seed.collect','去灶堂种台领取1份有限种子（10分钟，余量到场核实，不自动补充）',{type:'mvpCollectSeed'});
-  if(count(c,'turnip')>=1)add(seedWork,'mvp.seed.save','去灶堂种台把本人1份芜菁留成2份种子（30分钟，实际扣根菜）',{type:'mvpSaveSeed'});
+  if(c.mvpKitchen){
+   const seeds=c.mvpSeeds, known=seeds.personal?.lastSeen;
+   const seedAvailable=seeds.stock??(seeds.personal?Math.min(known?.value??8,(seeds.initial??8)-seeds.claimed):seeds.initial??8),rootAvailable=Math.floor(count(c,'turnip'));
+   if(Number.isSafeInteger(seedAvailable)&&seedAvailable>0){
+    const evidence=seeds.stock!==null?`现场公共余量${seeds.stock}份`:seeds.personal?known?`本人上次记得余${known.value}份，现况待核实`:`开局公有${seeds.initial}份，本人已领${seeds.claimed}份，当前余量未知`:`仅知开局有${seedAvailable}份`;
+    seedWork.push({id:'mvp.seed.collect',label:`去灶堂种台尝试领取有限种子（填 quantity，1–${seedAvailable}；${evidence}，执行核实；每份耗时10分钟），按播种需要自定领多少`,action:{type:'mvpCollectSeed'},chooseQuantity:seedAvailable});
+   }
+   if(Number.isSafeInteger(rootAvailable)&&rootAvailable>0)seedWork.push({id:'mvp.seed.save',label:`去灶堂种台留种（填 quantity，处理自有根菜1至${rootAvailable}份；每投入1份根菜耗30分钟、产2份种子），兼顾当前粮食和下次播种，自定处理多少`,action:{type:'mvpSaveSeed'},chooseQuantity:rootAvailable});
+  }else{
+   if(c.mvpSeeds.stock===null||c.mvpSeeds.stock>0)add(seedWork,'mvp.seed.collect','去灶堂种台领取1份有限种子（10分钟，余量到场核实，不自动补充）',{type:'mvpCollectSeed'});
+   if(count(c,'turnip')>=1)add(seedWork,'mvp.seed.save','去灶堂种台把本人1份芜菁留成2份种子（30分钟，实际扣根菜）',{type:'mvpSaveSeed'});
+  }
  }
  const farming=group();
  const plots=[...c.plots].filter(p=>p.ownerId===c.actor.id).sort((a,b)=>manhattan(a.at,c.actor.at)-manhattan(b.at,c.actor.at)||a.id.localeCompare(b.id));
@@ -142,7 +155,7 @@ export function buildChoices(c:DecisionContext):ActionChoice[]{
  // Remembered addresses never imply current stock or a clear route. Revisit
  // only sources outside the supplied live observations, then decide again.
  if(c.mvpDrinking&&!c.formal){
-  for(const kind of c.mvpSingleStep?(['spring','bush','tree','rock'] as const):(['spring','bush'] as const)){
+  for(const kind of c.mvpSingleStep?(['spring','bush','tree','rock'] as const):c.mvpWoodcraft?(['spring','bush','tree'] as const):(['spring','bush'] as const)){
    const known=(c.mvpKnownSources??[]).filter(r=>r.kind===kind&&!c.resources.some(v=>v.id===r.id)&&manhattan(r.at,c.actor.at)>0)
     .sort((a,b)=>manhattan(a.at,c.actor.at)-manhattan(b.at,c.actor.at)||a.id.localeCompare(b.id)).slice(0,2);
    for(const r of known){
@@ -178,8 +191,36 @@ export function buildChoices(c:DecisionContext):ActionChoice[]{
  // These two bounded, freely parameterized entries must not be lost behind other categories.
  // Keep the existing menu intact: no recipe/quantity permutations or repeated rotations.
  choices.push(...kitchenChoices(c));
+ if(c.mvpSeeds?.personal&&c.mvpSeeds.stock===null)add(choices,'mvp.inspect.seed','去灶堂种台查看余量（实际走到工位查看1分钟，不领种）',{type:'mvpInspect',station:'seed'});
+ for(const {action,label} of c.basinDeed??[])add(choices,'basin.deed.'+action.parcel+'.'+action.operation+'.'+('agreementId'in action?action.agreementId:'offerId'in action?action.offerId:'recipient'in action?action.recipient:action.deceased),label,action);
+ for(const {action,label} of c.basinFamily??[])add(choices,'basin.family.'+action.operation+(action.sourceId?'.'+action.sourceId:''),label,action);
+ for(const action of c.basinHome??[]){
+  const label={annex:'在原宅西侧投入4木2石和45分钟劳动，添两张独立床',household:'按本人已签的全户合迁约出谷',inspect:'勘看南口西坡的一处宅地，记下本人亲见的地界',claim:'按本人勘地记录申请西坡一处单户宅地',foundation:'到本人西坡宅地做25分钟地基，投入2木材、2石料',frame:'在现成地基上再投入4木材，搭梁、上顶并做一人床45分钟',move:'本人单独迁入西坡小屋，再沿原路回谷办事。保留原宅产权和各处物资',decline:'本人暂不迁居，保留原住址与西坡的空屋',sleep:'回本人西坡小屋实睡120分钟，然后步行回南口办事'}[action.operation];
+  add(choices,'basin.home.'+action.operation,label,action);
+ }
+ for(const action of c.basinFarm??[]){
+  const label={inspect:'步行到南口东畦查看田界、耕作权和作物',claim:'凭本人现场勘地记录申请南口东畦耕作权',sow:'带自己的一份芜菁种子去南口东畦播种',irrigate:'带自己的一份清水去南口东畦浇灌',reap:'去本人有权的南口东畦收获芜菁并带回'}[action.operation];
+  add(choices,'basin.field.'+action.operation,label,action);
+ }
+ if(c.basinQuarry)choices.push(...c.basinQuarry);
+ if(c.basinWood)add(choices,'basin.wood.'+c.basinWood.operation,c.basinWood.operation==='survey'?'到旧谷南口查看实际通路，沿林缘踏查后回谷':'重访本人勘察过的林木，最多采两份实际木材后回谷',c.basinWood);
+ if(c.mvpWoodcraft?.personal&&!c.mvpWoodcraft.onSite)add(choices,'mvp.inspect.woodcraft','去灶堂木作台查看公用木器（实际走到工位查看1分钟，不用木材）',{type:'mvpInspect',station:'woodcraft'});
+ if(c.mvpWoodcraft){
+  const carriedWood=Math.floor(count(c,'wood'));
+  for(const f of c.mvpWoodcraft.fixtures){
+   if(f.condition>=100||carriedWood<f.woodCost)continue;
+   choices.push({id:`mvp.woodcraft.${f.id}`,label:`去山居灶堂木作台修缮「${f.name}」（${c.mvpWoodcraft.personal&&!c.mvpWoodcraft.onSite?'本人上次见到的完好度':'当前完好度'} ${f.condition}/100，消耗 ${f.woodCost} 份自有木材，劳作 ${f.workMinutes} 分钟）`,action:{type:'mvpWoodcraft',fixtureId:f.id}});
+  }
+ }
+ const dining=c.mvpKitchen?.dining;
+ if(dining?.seatUsable){
+  const seated=dining.onSite?'在灶堂桌边':'去灶堂桌边';
+  const verify=dining.onSite?'':'；餐位到场核实';
+  choices.push({id:'wait.hall',label:`${seated}坐一会儿（填写本人决定的 minutes，1–720分钟；不恢复睡眠体力${verify}）`,action:{type:'wait',minutes:0,mvpAtTable:true},chooseDuration:true});
+  for(const choice of carriedFood)if(choice.action.type==='eat')choices.push({id:choice.id+'.hall',label:`${seated}吃1份自有${itemNames[choice.action.item]}${verify?'（餐位到场核实）':''}`,action:{...choice.action,mvpAtTable:true}});
+ }
  // Preserve the whole basic menu even when several people bring proposals on the same day.
- if(c.formal?.aboard)return [...choices.filter(c=>['wait','eat','talk'].includes(c.action.type)),...c.formal.opportunities.filter(c=>c.action.type==='ferry'||isRescueDecision(c.action)||isWaterSupportWithdrawal(c.action)||isPregnancyWithdrawal(c.action)||isLastWishWithdrawal(c.action)||isSocialAppointmentStop(c.action)||isPersonalFoodGiftStop(c.action))].filter(choice=>ageAllowsChoice(c.formal!.age,choice.action));
+ if(c.formal?.aboard)return [...choices.filter(c=>['wait','eat','talk'].includes(c.action.type)),...c.formal.opportunities.filter(c=>c.action.type==='ferry'||isRescueDecision(c.action)||isFerryStabilization(c.action)||isWaterSupportWithdrawal(c.action)||isPregnancyWithdrawal(c.action)||isLastWishWithdrawal(c.action)||isSocialAppointmentStop(c.action)||isPersonalFoodGiftStop(c.action)||c.action.type==='production'&&c.action.operation==='cancelFieldFood'||c.action.type==='mealProxy'&&c.action.operation==='withdraw')].filter(choice=>ageAllowsChoice(c.formal!.age,choice.action));
  return c.formal ? [...choices,...c.formal.opportunities].filter(choice=>ageAllowsChoice(c.formal!.age,choice.action)) : c.mvpDrinking?[...choices,...(c.mvpInterpretations??[]).filter(choice=>choice.action.type==='social'&&choice.action.operation==='interpret')]:choices;
 }
 
@@ -203,21 +244,51 @@ function parseSelection(value:unknown,choices:ActionChoice[]):ModelDecision{
  if(typeof data.choice!=='string'||data.intention!==undefined&&(typeof data.intention!=='string'||data.intention.length>160))throw new Error('invalid_choice');
  // Explicitly reject competing action bodies: only the enumerated choice carries execution authority.
  const choice=choices.find(c=>c.id===data.choice);if(!choice)throw new Error('unknown_choice');
- const fields=choice.action.type==='socialAppointment'?(choice.action.operation==='offer'?['startsIn','windowMinutes']:choice.action.operation==='wait'?['minutes']:[]):choice.action.type==='personalFoodGift'&&choice.action.operation==='offer'?['quantity']:choice.action.type==='lastWish'&&choice.action.operation==='declare'?['amount']:choice.action.type==='landRights'?(choice.action.operation==='survey'?['x','y','days']:choice.action.operation==='offerParcel'?['price']:[]):choice.action.type==='premises'?(choice.action.operation==='offer'?[...premisesFields]:[]):choice.action.type==='design'&&choice.action.operation==='draw'?['drawing']:choice.action.type==='ferry'?(choice.action.operation==='post'?['fare','departIn']:choice.action.operation==='build'?['minutes']:[]):choice.action.type==='buildingMigration'&&choice.action.operation==='work'?['minutes']:choice.action.type==='culture'?(choice.action.operation==='propose'?['name','startsIn','windowMinutes','capacity']:['prepare','attend'].includes(choice.action.operation)?['minutes']:choice.action.operation==='supply'?['quantity']:[]):choice.action.type==='social'?(choice.action.operation==='start'?['minutes']:choice.action.operation==='interpret'?['affection','trust','conflict']:[]):choice.action.type==='household'?(choice.action.operation==='create'?['name','amount','quantity']:choice.action.operation==='proposeGift'?['amount','quantity','ownPercent']:['deposit','withdraw'].includes(choice.action.operation)?['amount','quantity']:[]):choice.action.type==='debt'?(choice.action.operation==='lend'?['principal','repayment','days']:['repay','forgive'].includes(choice.action.operation)?['amount']:[]):choice.action.type==='agency'&&choice.action.operation==='arm'?['threshold','days','uses','cooldown']:choice.action.type==='longCare'&&choice.action.operation==='offer'?['fee','days','startsIn','startMinute','windowMinutes','visitsPerDay']:choice.action.type==='health'&&choice.action.operation==='offer'?['fee','startsIn']:choice.action.type==='industry'?choice.action.operation==='craft'?['minutes']:[]:choice.action.type==='education'?educationChoiceFields(choice.action):choice.action.type==='construction'?constructionChoiceFields(choice.action):choice.action.type==='economy'?economyChoiceFields(choice.action):choice.action.type==='civic'?civicChoiceFields(choice.action):choice.action.type==='employment'?employmentChoiceFields(choice.action):choice.action.type==='foreignTrade'?foreignChoiceFields(choice.action):[];
+ const fields=choice.action.type==='production'&&choice.action.operation==='planFieldFood'?fieldFoodTermKeys:choice.action.type==='businessRelocation'&&choice.action.operation==='amend'?['wage','startMinute','durationMinutes']:choice.action.type==='socialAppointment'?(choice.action.operation==='offer'?['startsIn','windowMinutes']:choice.action.operation==='wait'?['minutes']:[]):choice.action.type==='personalFoodGift'&&choice.action.operation==='offer'?['quantity']:choice.action.type==='lastWish'&&choice.action.operation==='declare'?['amount']:choice.action.type==='landRights'?(choice.action.operation==='survey'?(choice.action.revisionOf?['days']:['x','y','days']):['offerFieldLease','offerPastureLease'].includes(choice.action.operation)?['price','days']:choice.action.operation==='offerParcel'?['price']:[]):choice.action.type==='premises'?(choice.action.operation==='offer'?[...premisesFields]:[]):choice.action.type==='design'&&choice.action.operation==='draw'?['drawing']:choice.action.type==='ferry'?(choice.action.operation==='post'?['fare','departIn']:choice.action.operation==='offerPricedDiversion'?['fare']:choice.action.operation==='proposeCargo'&&choice.action.bondPerUnit!==undefined?['bondPerUnit']:choice.action.operation==='build'?['minutes']:[]):choice.action.type==='buildingMigration'&&choice.action.operation==='work'?['minutes']:choice.action.type==='culture'?(choice.action.operation==='propose'?['name','startsIn','windowMinutes','capacity']:['prepare','attend'].includes(choice.action.operation)?['minutes']:['supply','supplySponsored'].includes(choice.action.operation)?['quantity']:['open','speak','practiceCustom'].includes(choice.action.operation)?['text']:[]):choice.action.type==='social'?(choice.action.operation==='start'?['minutes']:choice.action.operation==='interpret'?['affection','trust','conflict']:[]):choice.action.type==='household'?(choice.action.operation==='create'?['name','amount','quantity']:choice.action.operation==='proposeGift'?['amount','quantity','ownPercent']:['deposit','withdraw'].includes(choice.action.operation)?['amount','quantity']:[]):choice.action.type==='debt'?(choice.action.operation==='lend'?['principal','repayment','days']:['repay','forgive'].includes(choice.action.operation)?['amount']:[]):choice.action.type==='agency'&&choice.action.operation==='arm'?['threshold','days','uses','cooldown']:choice.action.type==='longCare'&&choice.action.operation==='offer'?['fee','days','startsIn','startMinute','windowMinutes','visitsPerDay']:choice.action.type==='health'?(choice.action.operation==='offer'?['fee','startsIn']:['treat','receive'].includes(choice.action.operation)?['minutes']:[]):choice.action.type==='industry'?choice.action.operation==='craft'?['minutes']:[]:choice.action.type==='education'?educationChoiceFields(choice.action):choice.action.type==='construction'?constructionChoiceFields(choice.action):choice.action.type==='economy'?economyChoiceFields(choice.action):choice.action.type==='civic'?civicChoiceFields(choice.action):choice.action.type==='employment'?employmentChoiceFields(choice.action):choice.action.type==='foreignTrade'?foreignChoiceFields(choice.action):[];
  const chooseDuration=choice.chooseDuration&&(choice.action.type==='sleep'||choice.action.type==='wait');
- const chooseQuantity=choice.action.type==='gather'?choice.chooseQuantity:undefined;
+ const chooseQuantity=['gather','mvpCollectSeed','mvpSaveSeed'].includes(choice.action.type)?choice.chooseQuantity:undefined;
  const chooseIngredients=choice.action.type==='mvpTakeIngredients'||choice.action.type==='mvpCookIngredients'?choice.chooseIngredients:undefined;
- const allowed=choice.action.type==='offer'?['choice','intention','text','give','want']:['choice','intention','text',...fields,...(chooseDuration?['minutes']:[]),...(chooseQuantity!==undefined?['quantity']:[]),...(chooseIngredients?['ingredients']:[])];
+ const chooseDishName=choice.action.type==='mvpCookIngredients'||choice.action.type==='cook'&&choice.action.dishName!==undefined||choice.action.type==='production'&&choice.action.operation==='cookCultivar';
+ const allowed=choice.action.type==='offer'?['choice','intention','text','give','want']:['choice','intention','text',...fields,...(chooseDuration?['minutes']:[]),...(chooseQuantity!==undefined?['quantity']:[]),...(chooseIngredients?['ingredients']:[]),...(chooseDishName?['dishName']:[])];
  if(Object.keys(data).some(k=>!allowed.includes(k)))throw new Error('unexpected_choice_field');
  const action=choice.action.type==='landRights'?parseLandRightsChoice(choice.action,data):choice.action.type==='premises'?parsePremisesChoice(choice.action,data):choice.action.type==='design'?parseDesignChoice(choice.action,data):choice.action.type==='education'?parseEducationChoice(choice.action,data):choice.action.type==='construction'?parseConstructionChoice(choice.action,data):choice.action.type==='economy'?parseEconomyChoice(choice.action,data):choice.action.type==='civic'?parseCivicChoice(choice.action,data):choice.action.type==='employment'?parseEmploymentChoice(choice.action,data):choice.action.type==='foreignTrade'?parseForeignChoice(choice.action,data):structuredClone(choice.action);
+ if(action.type==='production'&&action.operation==='planFieldFood'&&action.fieldFoodTerms)for(const key of fieldFoodTermKeys){
+  const value=data[key];if(value===undefined)continue;
+  if(!validFieldFoodTerm(key,value))throw new Error('invalid_field_food_term');
+  action.fieldFoodTerms[key]=value;
+ }
  if(chooseQuantity!==undefined&&action.type==='gather'){
   if(typeof data.quantity!=='number'||!Number.isSafeInteger(data.quantity)||data.quantity<1||data.quantity>chooseQuantity)throw new Error('invalid_gather_quantity');
   action.quantity=data.quantity;
+ }
+ if(chooseQuantity!==undefined&&(action.type==='mvpCollectSeed'||action.type==='mvpSaveSeed')){
+  if(typeof data.quantity!=='number'||!Number.isSafeInteger(data.quantity)||data.quantity<1||data.quantity>chooseQuantity)throw new Error('invalid_seed_quantity');
+  action.quantity=data.quantity;
+  if(!mvpSeedDuration(action))throw new Error('invalid_seed_quantity');
+ }
+ if((action.type==='cook'||action.type==='production'&&action.operation==='cookCultivar')&&data.dishName!==undefined){
+  const name=typeof data.dishName==='string'?data.dishName.trim():data.dishName;
+  if(!validMvpDishName(name))throw new Error('invalid_dish_name');action.dishName=name;
  }
  if(action.type==='mvpTakeIngredients'||action.type==='mvpCookIngredients'){
   const ingredients=data.ingredients;
   if(!chooseIngredients||!validMvpIngredients(ingredients)||Object.entries(ingredients).some(([key,n])=>!Object.hasOwn(chooseIngredients,key)||n!>(chooseIngredients[key as Item]??0))||action.type==='mvpCookIngredients'&&!mvpCookYield(ingredients))throw new Error('invalid_ingredients');
   action.ingredients={...ingredients};
+  if(action.type==='mvpCookIngredients'){
+   const dishName=typeof data.dishName==='string'?data.dishName.trim():data.dishName;
+   if(!validMvpDishName(dishName))throw new Error('invalid_dish_name');
+   action.dishName=dishName;
+  }
+  if(!mvpKitchenDuration(action))throw new Error('invalid_ingredients');
+ }
+ if(action.type==='businessRelocation'&&action.operation==='amend'){
+  const terms=action.amendment;if(!terms)throw Error('missing_relocation_terms');
+  for(const [key,min,max] of [['wage',1,100],['startMinute',360,1200],['durationMinutes',30,240]] as const){
+   const value=data[key];if(value===undefined)continue;
+   if(typeof value!=='number'||!Number.isSafeInteger(value)||value<min||value>max)throw Error('invalid_relocation_terms');
+   terms[key]=value;
+  }
+  if(terms.startMinute+terms.durationMinutes>1380)throw Error('invalid_relocation_hours');
  }
  if(action.type==='socialAppointment'){const limits={startsIn:[30,2880],windowMinutes:[15,120],minutes:[1,120]};for(const k of fields as Array<keyof typeof limits>){const n=data[k],range=limits[k];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<range[0]||n>range[1])throw new Error('invalid_social_appointment_terms');Object.assign(action,{[k]:n});}}
  if(action.type==='personalFoodGift'&&action.operation==='offer'&&data.quantity!==undefined){if(typeof data.quantity!=='number'||!Number.isSafeInteger(data.quantity)||data.quantity<1||data.quantity>(action.ageTerms?.maxQuantity??3))throw new Error('invalid_personal_food_gift_quantity');action.quantity=data.quantity;}
@@ -226,17 +297,18 @@ function parseSelection(value:unknown,choices:ActionChoice[]):ModelDecision{
   if(typeof minutes!=='number'||!Number.isSafeInteger(minutes)||minutes<1||minutes>720)throw new Error('invalid_rest_duration');
   action.minutes=minutes;
  }
- if(action.type==='culture'){if(action.operation==='propose'){if(typeof data.name!=='string'||!data.name.trim()||data.name.length>40)throw new Error('invalid_culture_name');action.name=data.name.trim();const limits={startsIn:[30,20160],windowMinutes:[30,240],capacity:[2,54]};for(const key of Object.keys(limits) as Array<keyof typeof limits>){const n=data[key];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<limits[key][0]||n>limits[key][1])throw new Error('invalid_culture_terms');action[key]=n;}}if(['prepare','attend'].includes(action.operation)){if(typeof data.minutes!=='number'||!Number.isSafeInteger(data.minutes)||data.minutes<1||data.minutes>120)throw new Error('invalid_culture_duration');action.minutes=data.minutes;}if(action.operation==='supply'){if(typeof data.quantity!=='number'||!Number.isSafeInteger(data.quantity)||data.quantity<1||data.quantity>20)throw new Error('invalid_culture_stock');action.quantity=data.quantity;}if(['open','speak'].includes(action.operation)){if(typeof data.text!=='string'||!data.text.trim()||data.text.length>240)throw new Error('invalid_culture_speech');action.text=data.text.trim();}}
+ if(action.type==='culture'){if(action.operation==='propose'){if(typeof data.name!=='string'||!data.name.trim()||data.name.length>40)throw new Error('invalid_culture_name');action.name=data.name.trim();const limits={startsIn:[30,20160],windowMinutes:[30,240],capacity:[2,54]};for(const key of Object.keys(limits) as Array<keyof typeof limits>){const n=data[key];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<limits[key][0]||n>limits[key][1])throw new Error('invalid_culture_terms');action[key]=n;}}if(['prepare','attend'].includes(action.operation)){if(typeof data.minutes!=='number'||!Number.isSafeInteger(data.minutes)||data.minutes<1||data.minutes>120)throw new Error('invalid_culture_duration');action.minutes=data.minutes;}if(['supply','supplySponsored'].includes(action.operation)){if(typeof data.quantity!=='number'||!Number.isSafeInteger(data.quantity)||data.quantity<1||data.quantity>20)throw new Error('invalid_culture_stock');action.quantity=data.quantity;}if(['open','speak','practiceCustom'].includes(action.operation)){if(typeof data.text!=='string'||!data.text.trim()||data.text.length>240)throw new Error('invalid_culture_speech');action.text=data.text.trim();}}
  if(action.type==='social'){if(['start','speak','interpret'].includes(action.operation)){const max=action.operation==='start'?80:240;if(typeof data.text!=='string'||!data.text.trim()||data.text.length>max)throw new Error('invalid_social_text');action.text=data.text.trim();}if(action.operation==='start'){if(typeof data.minutes!=='number'||!Number.isSafeInteger(data.minutes)||data.minutes<30||data.minutes>180)throw new Error('invalid_meeting_duration');action.minutes=data.minutes;}if(action.operation==='interpret')for(const key of ['affection','trust','conflict'] as const){const n=data[key];if(typeof n!=='number'||!Number.isSafeInteger(n)||n< -5||n>5)throw new Error('invalid_personal_interpretation');action[key]=n;}}
  if(action.type==='household'&&['create','deposit','withdraw','proposeGift'].includes(action.operation)){if(typeof data.amount!=='number'||!Number.isSafeInteger(data.amount)||data.amount<0||data.amount>200||typeof data.quantity!=='number'||!Number.isSafeInteger(data.quantity)||data.quantity<0||data.quantity>20||data.quantity>0&&!action.item||data.amount===0&&data.quantity===0)throw new Error('invalid_household_assets');action.amount=data.amount;action.quantity=data.quantity;if(action.operation==='proposeGift'){if(typeof data.ownPercent!=='number'||!Number.isSafeInteger(data.ownPercent)||data.ownPercent<0||data.ownPercent>100)throw new Error('invalid_household_cost_share');action.ownPercent=data.ownPercent;}if(action.operation==='create'){if(typeof data.name!=='string'||!data.name.trim()||data.name.length>30)throw new Error('invalid_household_name');action.name=data.name.trim();}}
  if(action.type==='debt'){if(action.operation==='lend'){const limits={principal:[1,500],repayment:[1,1000],days:[1,28]};for(const key of Object.keys(limits) as Array<keyof typeof limits>){const n=data[key];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<limits[key][0]||n>limits[key][1])throw new Error('invalid_loan_terms');action[key]=n;}if(action.repayment!<action.principal!)throw new Error('invalid_loan_total');}else if(action.operation==='repay'||action.operation==='forgive'){if(typeof data.amount!=='number'||!Number.isSafeInteger(data.amount)||data.amount<1||data.amount>1000)throw new Error('invalid_debt_amount');action.amount=data.amount;}}
  if(action.type==='agency'){if(action.operation==='reflect'||action.operation==='conclude'){if(typeof data.text!=='string'||!data.text.trim()||data.text.length>240)throw new Error('invalid_personal_goal');action.text=data.text.trim();}else if(action.operation==='arm'){const limits={threshold:[1,95],days:[1,7],uses:[1,14],cooldown:[60,1440]};for(const key of Object.keys(limits) as Array<keyof typeof limits>){const n=data[key];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<limits[key][0]||n>limits[key][1])throw new Error('invalid_personal_routine');action[key]=n;}}}
  if(action.type==='longCare'&&action.operation==='offer'){const limits={fee:[0,20],days:[1,28],startsIn:[30,10080],startMinute:[360,600],windowMinutes:[60,120],visitsPerDay:[1,3]};for(const field of Object.keys(limits) as Array<keyof typeof limits>)if(data[field]!==undefined){const n=data[field];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<limits[field][0]||n>limits[field][1])throw new Error('invalid_long_care_terms');action[field]=n;}}
+ if(action.type==='health'&&['treat','receive'].includes(action.operation)&&data.minutes!==undefined){const n=data.minutes;if(typeof n!=='number'||!Number.isSafeInteger(n)||n<1||n>120)throw new Error('invalid_medical_minutes');action.minutes=n;}
  if(action.type==='health'&&action.operation==='offer'){for(const field of ['fee','startsIn'] as const)if(data[field]!==undefined){const n=data[field];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<(field==='fee'?0:30)||n>(field==='fee'?30:2880))throw new Error('invalid_medical_terms');action[field]=n;}}
- if(action.type==='ferry'){const limits={fare:[0,20],departIn:[30,720],minutes:[1,120]};for(const k of Object.keys(limits) as Array<keyof typeof limits>)if(fields.includes(k)&&data[k]!==undefined){const n=data[k],b=limits[k];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<b[0]||n>b[1])throw new Error('invalid_ferry_terms');action[k]=n;}}
+ if(action.type==='ferry'){const limits={fare:[0,20],departIn:[30,720],minutes:[1,120],bondPerUnit:[0,5]};for(const k of Object.keys(limits) as Array<keyof typeof limits>)if(fields.includes(k)&&data[k]!==undefined){const n=data[k],b=limits[k];if(typeof n!=='number'||!Number.isSafeInteger(n)||n<b[0]||n>b[1])throw new Error('invalid_ferry_terms');action[k]=n;}}
  if(action.type==='buildingMigration'&&action.operation==='work'&&data.minutes!==undefined){if(typeof data.minutes!=='number'||!Number.isSafeInteger(data.minutes)||data.minutes<1||data.minutes>120)throw new Error('invalid_migration_minutes');action.minutes=data.minutes;}
  if(action.type==='industry'&&action.operation==='craft'&&data.minutes!==undefined){if(typeof data.minutes!=='number'||!Number.isSafeInteger(data.minutes)||data.minutes<1||data.minutes>120)throw new Error('invalid_craft_minutes');action.minutes=data.minutes;}
- if(action.type==='lastWish'&&action.operation==='declare'){if(typeof data.text!=='string'||!data.text.trim()||data.text.length>80)throw new Error('invalid_last_wish_text');action.text=data.text.trim();if(action.beneficiaryId){if(typeof data.amount!=='number'||!Number.isSafeInteger(data.amount)||data.amount<1||data.amount>200)throw new Error('invalid_last_wish_amount');action.amount=data.amount;}else if(data.amount!==undefined&&data.amount!==0)throw new Error('invalid_last_wish_amount');}
+ if(action.type==='lastWish'&&action.operation==='declare'){if(typeof data.text!=='string'||!data.text.trim()||data.text.length>80)throw new Error('invalid_last_wish_text');action.text=data.text.trim();if(action.beneficiaryId){const amount=action.toolIds?.length&&data.amount===undefined?0:data.amount;if(typeof amount!=='number'||!Number.isSafeInteger(amount)||amount<(action.toolIds?.length?0:1)||amount>200)throw new Error('invalid_last_wish_amount');action.amount=amount;}else if(data.amount!==undefined&&data.amount!==0)throw new Error('invalid_last_wish_amount');}
  if(action.type==='funerary'&&['visit','epitaph'].includes(action.operation)){if(typeof data.text!=='string'||!data.text.trim()||data.text.length>(action.operation==='epitaph'?80:240))throw new Error('invalid_memorial_text');action.text=data.text.trim();}
  if(action.type==='talk'){
   if(typeof data.text!=='string'||!data.text.trim()||data.text.length>240)throw new Error('invalid_choice_speech');
@@ -256,8 +328,15 @@ function parseSelection(value:unknown,choices:ActionChoice[]):ModelDecision{
 function decisionDescription(action:Action,fallback:string):string {
  if(action.type==='mvpTakeIngredients'||action.type==='mvpCookIngredients'){
   const ingredients=Object.entries(action.ingredients).map(([key,n])=>`${n}份${itemNames[key as Item]}`).join('、');
-  return action.type==='mvpTakeIngredients'?`本人决定领取${ingredients}`:`本人决定用${ingredients}自由烹饪，预计制成${mvpCookYield(action.ingredients)}份餐食`;
+  return action.type==='mvpTakeIngredients'?`本人决定领取${ingredients}`:`本人决定用${ingredients}烹制「${mvpDishName(action)}」${mvpCookYield(action.ingredients)}份`;
  }
+ if(action.type==='mvpWoodcraft')return `本人决定前往灶堂木作台修缮木器（${action.fixtureId}）`;
+ if((action.type==='mvpCollectSeed'||action.type==='mvpSaveSeed')&&action.quantity!==undefined){
+  const quantity=mvpSeedQuantity(action);
+  return action.type==='mvpCollectSeed'?`本人决定领取${quantity}份种子`:`本人决定用${quantity}份根菜留种，预计得到${quantity*2}份种子`;
+ }
+ if(action.type==='landRights'&&action.operation==='offerPastureLease')return '本人向在场承租人提出 '+action.days+' 日的私地牧用租契，总租 '+action.price+' 钱，待对方独立答复';
+ if(action.type==='landRights'&&action.operation==='offerFieldLease')return '本人向在场承租人提出 '+action.days+' 日的短期田作约，总租 '+action.price+' 钱，等对方独立答复';
  if(action.type==='landRights'&&action.operation==='offerParcel')return `本人向指定在场买方提出私人地块 #${action.parcelIndex!+1} 的整块固定总价 ${action.price} 钱，一日内等待其独立决定`;
  if(action.type==='industry')return action.operation==='hunt'?'本人决定带猎矛去尝试打猎':`本人决定进行${action.operation}生产安排`;
  if(action.type==='education')return ({post:'发布本人授课条件',enroll:'本人自主报名课堂',sponsor:'本人自愿代付学费',withdrawSponsor:'撤回未接受的代付',withdraw:'本人退出课堂',cancel:'本人取消教学',teach:'本人实际授课',study:'本人实际学习'})[action.operation];
@@ -268,6 +347,7 @@ function decisionDescription(action:Action,fallback:string):string {
   if(action.operation==='supply'||action.operation==='donateMaterials')return `${action.operation==='supply'?'按报价出售':'自愿提供'} ${action.quantity} 份${action.item==='wood'?'木材':'石料'}给工程`;
  }
  if(action.type==='foreignTrade'){
+  if(action.operation==='offerHandoff')return '将已购公粮按原货单实交驿站，供另一位列名经办人亲取';
   const item=action.item?itemNames[action.item]:'货物';
   if(action.operation==='post'||action.operation==='propose'){
    const side=action.operation==='post'?(action.side==='import'?'向小镇出售':'向小镇收购'):(action.side==='import'?'从镇外买入':'向镇外出售');
@@ -281,15 +361,22 @@ function decisionDescription(action:Action,fallback:string):string {
   if(action.operation==='accept')return action.quantity?`接受已知报价，成交 ${action.quantity} 份货物`:fallback;
  }
  if(action.type==='employment'){
+  if(action.operation==='offerShift'&&action.shiftHours&&action.shiftDay!==undefined)return `在原店提出第${action.shiftDay+1}日起改班为${employmentShiftLabel(action.shiftHours)}，等待原员工独立答复`;
   if((action.operation==='post'||action.operation==='renew')&&action.terms){
-   const role=action.terms.role==='cook'?'餐食制作':'留种加工';
-   return `${action.operation==='renew'?'提出续约':'招聘'}${role}，足班日薪 ${action.terms.wage} 钱，每天 ${action.terms.durationMinutes} 分钟，聘期 ${action.terms.days} 日`;
+   return `${action.operation==='renew'?'提出续约':'招聘'}${employmentTermsLabel(action.terms)}`;
   }
   if(action.operation==='work')return `按自己接受的聘约工作 ${action.minutes} 分钟`;
  }
  if(action.type==='economy'){
   const item=action.item?itemNames[action.item]:'货物';
   switch(action.operation){
+   case 'offerConsign':return `在原店寄售本人 ${action.quantity} 份${item}，每份 ${action.price} 钱、其中固定佣金 ${action.unitCommission} 钱`;
+   case 'inspectConsign':return '在原址核对寄售实收、佣金与尚存实物';
+   case 'acceptConsign':return '原店主到场同意具名寄售价格与佣金';
+   case 'declineConsign':return '店主亲自拒绝寄售';
+   case 'deliverConsign':return '货主在原店实际交付原批次并挂牌';
+   case 'withdrawConsign':return '到原址撤销寄售，余货留原地';
+   case 'collectConsign':return '原货主亲自领取原址剩余寄售货物';
    case 'open':return action.name?'开设'+action.name:'开设自己的小铺';
    case 'fund':return `向自己的商铺投入 ${action.amount} 钱`;
    case 'withdraw':return `从自己的商铺领回 ${action.amount} 钱`;
@@ -302,13 +389,20 @@ function decisionDescription(action:Action,fallback:string):string {
   }
  }
  if(action.type==='civic'){
+  if(action.operation==='reviewTicket')return fallback;
   if(action.operation==='donate')return `自愿向公共金库捐 ${action.amount} 钱`;
+  if(action.operation==='acceptProcurement'||action.operation==='declineProcurement')return action.operation==='acceptProcurement'?'亲自接受本次公共采购候补条款':'亲自拒绝本次公共采购候补条款';
   if(action.operation==='deliverReserve')return '将独立携运的镇外公粮实际送至原共屋桌台，不重复领取货款';
   if(action.operation==='supplyReserve')return `按已通过储备采购单亲自交付${action.quantity}份口粮`;
+  if(action.operation==='pickupReserveShopCargo')return `实际从原商铺取${action.quantity}份店粮，另到原共屋交割`;
   if(action.operation==='openReserve')return `按已通过储备议案到场启用${action.quantity}份未承诺公粮`;
+  if(action.operation==='supply'&&action.holdForReview)return `交货并就本人货款中的 ${action.holdForReview} 钱申请现场复核`;
   if(action.operation==='supply')return `按公共采购单交付 ${action.quantity} 份${itemNames[action.item]}`;
   if(action.operation==='propose'){const m=action.measure;
+   if(m.kind==='reserveCredit')return `提议具名赊供实物 ${m.quantity} 份，每份 ${m.unitPrice} 钱，实交后 ${m.durationDays} 日付款`;
+   if(m.kind==='festivalSponsor')return `提出本场节庆餐食采购，至多${m.quantity}份、每份${m.unitPrice}钱，由原主办人亲自在活动现场交付`;
    if(m.kind==='foodReserve')return `提出公共储备议案，累计入库至多${m.quantity}份${itemNames[m.item]}，每份${m.unitPrice}钱、采购总额${m.suppliesBudget}钱，个人24小时合计${m.dailyNutrition}营养，授权${m.durationDays}日`;
+   if(m.kind==='installRack')return '提议给原共屋外墙安装一件经办人出资的双层挂网';
    if(m.kind==='fixtureRemoval')return `提出具体公共设备拆卸议案，总报酬${m.wage}钱按实际工时支付，授权${m.durationDays}日，回收物归公共库存`;
    if(m.kind==='salesTax')return `提出 ${m.basisPoints/100}% 成交税议案，有效 ${m.durationDays} 日`;
    if(m.kind==='careSupport')return `提出具体照护保障预存${m.amount}钱，约定${m.durationDays}日，实际完成才付费`;

@@ -1,3 +1,4 @@
+import {recordPublicPayment} from './public-payment-review.js';
 import {clearRoomPoint} from './commons-observation.js';
 import {canInspectDutyService,dutyServiceApproachCost,dutyServicePoint,dutyInspectionPoint,dutyInspectionApproachCost,knownDutyPlace} from './public-duty-observation.js';
 import {movementRate} from './health.js';
@@ -297,6 +298,9 @@ function completeDutyAtomic(w:World,r:Resident,a:PublicDutyAction):string|null {
         text:`${r.name}主动来到${place.name}，${provider.name}为其${description}。`,
         ...(isCare?{audit:{rule:'public-care@1',authority:'consent',evidence:r.activity?.planId??shift.id,
           scope:['food','basic-care'],resources:{meal:1,water:1},providerId:provider.id,termination:'已完成此次本人请求的照护'}}:{})});
+      if(shift.funding){const budget=w.civic?.budgets.find(b=>b.id===shift.funding!.budgetId);
+       if(budget)recordPublicPayment(w,budget,provider,'service',shift.id+':service:'+shift.served,event,1,shift.funding.wagePerService,isCare?'公共照护服务':'公厨供餐');
+      }
       if(inputs&&r.activity?.action.type==='publicDuty'&&r.activity.action.operation==='receive'){
         for(const input of inputs)input.quantity=(before![input.item]??0)-(source[input.item]??0);
         recordPublicDutyMeal(w,{action:'publicDuty',operation:'receive',at:w.minute,providerId:provider.id,beneficiaryId:r.id,

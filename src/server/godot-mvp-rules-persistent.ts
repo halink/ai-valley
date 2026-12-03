@@ -62,7 +62,7 @@ export async function startPersistentRulesMvp(options:PersistentRulesOptions){
   if(probe)validateMvpClimate(probe as unknown as World);
   const snapshot=()=>({...session!.snapshot(),valleySpirit:journal?.view()??valleySpiritUnavailable()});
   server=createMvpServer({snapshot,get world(){return session?.world;},applyValleySpiritEffect:(id,effect,digest)=>session!.applyValleySpiritEffect(id,effect,digest)},
-   {webExport,valleySpiritDialogue:options.valleySpiritDialogue,valleySpiritSource:ref=>journal?.resolveSource(ref)??null,
+   {webExport,journalArchive:()=>store,valleySpiritDialogue:options.valleySpiritDialogue,valleySpiritSource:ref=>journal?.resolveSource(ref)??null,
     valleySpiritArchive:query=>journal?.archive(query)??{status:'unavailable'},
     valleySpiritReaders:{almanac:id=>viewers?.almanac(id)??null,latestAlmanac:()=>viewers?.latestAlmanac()??{status:'unavailable'}}});
   await new Promise<void>((done,fail)=>{server!.once('error',fail);server!.listen(options.port,'127.0.0.1',()=>{server!.off('error',fail);done();});});

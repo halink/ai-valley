@@ -1,3 +1,6 @@
+import {trackNotes,trackChoices} from '../world/wild-tracks.js';
+import {knownWarning,warningChoices,warningNotes} from '../world/hazard-warnings.js';
+import {livestockEscapeChoices} from '../world/livestock-evacuation.js';
 import {canInspectSpring} from '../world/spring-observation.js';
 import {disasterContains,type FrontierHazardAction} from '../shared/frontier-hazards.js';
 import type {IndustryAction} from '../shared/industry.js';
@@ -47,14 +50,14 @@ function retreatPoint(w:World,r:Resident,dangers:SeenFrontierDanger[]):Vec|null{
 }
 
 export function frontierHazardNotes(w:World,r:Resident):string {
- return seenFrontierDangers(w,r).slice(0,3).map(d=>{
+ return seenFrontierDangers(w,r).filter(d=>!d.reported).slice(0,3).map(d=>{
   const at=`（${d.at.x}，${d.at.y}）`;
   const threatened=d.animalId&&w.industry?.animals.find(animal=>animal.id===d.animalId);
   if(threatened)return `你看到${d.label}${at}正在逼近户外的${animalNames[threatened.kind]}。牲畜进畜舍后可避开野兽。`;
   if(d.phase==='nearby')return `你在附近察觉到${d.label}${at}，逼近野兽可能招致袭击。`;
   if(d.phase==='warning')return `你察觉到附近${d.label}的征兆${at}，危险集中在约 ${d.radius} 格范围内。`;
   return `你察觉到附近${d.label}的实际危险${at}。留在危险区可能受伤，伤重时可能致死。`;
- }).join(' ');
+ }).join(' ')+' '+warningNotes(w,r)+' '+trackNotes(w,r);
 }
 
 export function frontierHazardOpportunities(w:World,r:Resident):FormalOpportunity[]{
@@ -63,6 +66,8 @@ export function frontierHazardOpportunities(w:World,r:Resident):FormalOpportunit
  const offer=(id:string,label:string,action:FrontierHazardAction)=>{
   if(!frontierHazardTarget(w,r,action).error)choices.push({id:`frontier.${id}`,label,action});
  };
+ choices.push(...trackChoices(w,r));
+ if(w.frontierSeasons)for(const d of w.frontierHazards.disasters){const h=knownWarning(d,r);if(h){choices.push(...warningChoices(w,r,d,h));if(d.phase!=='ended')choices.push(...livestockEscapeChoices(w,r,d,h).filter(c=>c.action.type==='industry'&&!industryTarget(w,r,c.action).error));}}
  const dangers=seenFrontierDangers(w,r);
  for(const d of dangers){
   const animal=d.animalId&&w.industry?.animals.find(n=>n.id===d.animalId&&n.ownerId===r.id&&n.status==='alive'&&n.at&&distance(n.at,r.at)<=10);

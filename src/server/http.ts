@@ -4,7 +4,10 @@ import {FAST_DAY_MINUTES} from '../world/time.js';
 import {parseHistoryQuery,HistoryQueryError} from './history-query.js';
 import type {Biography} from '../shared/history.js';
 import {createServer,type Server,type ServerResponse} from 'node:http';
-import {readFileSync,statSync} from 'node:fs';
+import {existsSync,readFileSync,statSync} from 'node:fs';
+import {assertGodotWebExport,serveGodotWeb} from './godot-web.js';
+import type {ValleySpiritDialogueAccess} from './valley-spirit-dialogue-http.js';
+import {frontierWeb} from './frontier-web.js';
 import {resolve,extname} from 'node:path';
 import {gzipSync} from 'node:zlib';
 import type {ValleyRuntime} from './runtime.js';
@@ -19,7 +22,10 @@ const acceptsGzip=(value:string|undefined)=>value?.split(',').some(encoding=>{
  const [name,...parameters]=encoding.trim().toLowerCase().split(';');
  return name.trim()==='gzip'&&!parameters.some(p=>/^q\s*=\s*0(?:\.0+)?\s*$/.test(p.trim()));
 })??false;
-export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root:string,server:Server=createServer(),productionModelPolicy?:ProductionModelPolicy,selfHostedStatus?:()=>{mode:'self-hosted';supervised:false;actualProviderCostCny:null;pricingVerified:false;unresolved:boolean;primary:string;backup:string|null}){
+export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root:string,server:Server=createServer(),productionModelPolicy?:ProductionModelPolicy,selfHostedStatus?:()=>{mode:'self-hosted';supervised:false;actualProviderCostCny:null;pricingVerified:false;unresolved:boolean;primary:string;backup:string|null},frontierAccess?:ValleySpiritDialogueAccess){
+ const web=existsSync(resolve(root,'index.wasm'))?assertGodotWebExport(root):undefined;
+ const frontier=web&&runtime.world.scenario==='frontier'
+  ?frontierWeb(()=>runtime.world,store,runtime.world.metrics.configured?'model':'disabled',false,frontierAccess?{complete:runtime.spiritModelConfigured?m=>runtime.completeValleySpirit(m):undefined,readEffect:(id,digest)=>runtime.readFrontierEffect(id,digest),applyEffect:(id,e,digest)=>runtime.applyFrontierEffect(id,e,digest)}:{},frontierAccess):undefined;
  const clients=new Map<ServerResponse,Snapshot>();
  let cache:{snapshot:Snapshot;body?:string;gzip?:Buffer;baseline?:string}|undefined;
  const currentSnapshot=()=>{
@@ -45,6 +51,11 @@ export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root
  });
  server.on('request',(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');
+  if(web){
+   if(serveGodotWeb(req,res,web))return;
+   if(['/ai-town','/ai-town/'].includes(req.url??'')){res.writeHead(308,{Location:'/'});res.end();return;}
+   if(frontier&&(req.url!=='/ai-town/api/world'||req.headers['x-valley-view']==='godot')&&frontier(req,res))return;
+  }
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'");
   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405,{'Allow':'GET, HEAD'});res.end('Observer access is read-only');return;}
   let url:URL;try{url=new URL(req.url??'/', 'http://localhost');}catch{res.writeHead(400);res.end();return;}
@@ -96,7 +107,7 @@ export function createObserverServer(runtime:ValleyRuntime,store:WorldStore,root
    res.on('close',()=>{clearInterval(heartbeat);clients.delete(res);});return;
   }
   if(pathname==='/ai-town'){res.writeHead(308,{Location:'/ai-town/'+url.search});res.end();return;}
-  if(!pathname.startsWith('/ai-town/')){res.writeHead(404);res.end();return;}
+  if(web||!pathname.startsWith('/ai-town/')){res.writeHead(404);res.end();return;}
   let relative:string;try{relative=decodeURIComponent(pathname.slice('/ai-town/'.length));}catch{res.writeHead(400);res.end();return;}
   if(!relative)relative='index.html';
   const file=resolve(root,relative);

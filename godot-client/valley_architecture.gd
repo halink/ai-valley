@@ -1,20 +1,28 @@
 extends RefCounted
 
 const Craft = preload("res://valley_craft.gd")
+const SuzhouHouses = preload("res://suzhou_houses.gd")
 const TIMBER := "timber"
 const EAVE_HEIGHT := 2.70
 
 var craft: Craft
+var garden_houses: SuzhouHouses
 
 func _init(palette: Craft) -> void:
 	craft = palette
+	garden_houses = SuzhouHouses.new(craft)
 
-func build(parent: Node3D, building: Dictionary, map: Dictionary) -> Vector3:
+func build(parent: Node3D, building: Dictionary, map: Dictionary, double_rack := false, style: Dictionary = {}) -> Vector3:
 	var size := Vector2(float(building.width), float(building.height))
 	var center := Vector3(building.at.x + (size.x - 1) * .5, 0, building.at.y + (size.y - 1) * .5)
 	var door := Vector3(building.door.x, .045, building.door.y)
 	var relative := door - center
+	var garden: bool = map.get("suzhouGarden", {}).get("version") == 1
 	var along_z := absf(relative.z) >= absf(relative.x)
+	if garden:
+		along_z = building.door.y < building.at.y or building.door.y >= building.at.y + size.y
+		if not along_z and building.door.x >= building.at.x and building.door.x < building.at.x + size.x:
+			along_z = absf(relative.z) >= absf(relative.x)
 	var normal := Vector3(0, 0, signf(relative.z)) if along_z else Vector3(signf(relative.x), 0, 0)
 	if normal == Vector3.ZERO: normal = Vector3.BACK
 	var tangent := Vector3.UP.cross(normal)
@@ -28,6 +36,12 @@ func build(parent: Node3D, building: Dictionary, map: Dictionary) -> Vector3:
 	var kind := str(building.get("kind", ""))
 	var id: String = house.get_meta("building_id")
 	var shared := kind == "lodge"
+	var entry_x := clampf(relative.dot(tangent), -width * .5, width * .5)
+	if garden:
+		garden_houses.build(house, building, width, depth, entry_x, style)
+		if shared and double_rack: _drying_rack(house, width, depth, entry_x)
+		craft.batch(house)
+		return door + Vector3(0, .10, 0)
 	var store := kind in ["store", "workshop", "barn"]
 	var eaves := .67 if shared else (.50 if store else .45)
 	var rise := clampf(depth * .26, .98, 1.58) if shared else clampf(depth * .26, .78, 1.35)
@@ -42,15 +56,66 @@ func build(parent: Node3D, building: Dictionary, map: Dictionary) -> Vector3:
 			clay = craft.painted.get_material("plum_roof")
 			walls = craft.mat("dac8af")
 			eaves += .13
-	var entry_x := clampf(relative.dot(tangent), -width * .5, width * .5)
+	var condition := float(building.get("condition", 100.0))
+	if condition < 42.0:
+		walls = craft.mat("c5b8a0" if shared else "cbbda4")
 	_foundation(house, width, depth, shared)
 	_shell(house, width, depth, rise, walls, timber)
 	_roof(house, width, depth, eaves, rise, clay, timber)
 	_entry(house, entry_x, width, depth, shared, store, clay, timber)
 	_porch_details(house, id, entry_x, depth)
+	if shared and double_rack:
+		_drying_rack(house, width, depth, entry_x)
+	if condition < 65.0:
+		_weathering(house, width, depth, rise, eaves, condition)
 	_approach(house, map, door, normal, tangent)
 	craft.batch(house)
 	return door + Vector3(0, .10, 0)
+
+func _drying_rack(house: Node3D, width: float, depth: float, entry_x: float) -> void:
+	var rack := Node3D.new()
+	rack.name = "DoubleDryingRack"
+	rack.position = Vector3((1.0 if entry_x <= 0.0 else -1.0) * (width * .5 - .90), .06, depth * .5 + .53)
+	house.add_child(rack)
+	var timber := craft.mat("805f42")
+	var line := craft.mat("c2a582")
+	for x: float in [-.68, .68]:
+		for z: float in [-.18, .18]:
+			craft.beam(rack, Vector3(x, 0, z), Vector3(x, 1.34, z), .065, timber)
+	for y: float in [.60, 1.20]:
+		for z: float in [-.18, .18]:
+			craft.beam(rack, Vector3(-.73, y, z), Vector3(.73, y, z), .06, timber)
+		for i in range(9):
+			var x := -.64 + .16 * i
+			craft.beam(rack, Vector3(x, y, -.18), Vector3(x, y, .18), .023, line)
+		craft.beam(rack, Vector3(-.68, y, 0), Vector3(.68, y, 0), .023, line)
+	craft.batch(rack)
+
+func _weathering(house: Node3D, width: float, depth: float, rise: float, eaves: float, condition: float) -> void:
+	# Subtle weathered moss & loose-tile cues when durability drops below 65,
+	# making building.repair visibly rewarding without breaking storybook restraint.
+	var severe := condition < 42.0
+	var moss := craft.mat("687c5d")
+	var lichen := craft.mat("808e6c")
+	var stain := craft.mat("968b78")
+	var half_w := width * .5
+	var half_d := depth * .5
+	for side in [-1.0, 1.0]:
+		craft.stone(house, Vector3(side * (half_w - .35), .20, half_d + .16), Vector3(.56, .20, .28), moss, int(width + side * 3))
+		craft.stone(house, Vector3(side * (half_w + .14), .22, half_d * .35), Vector3(.26, .22, .52), lichen, int(depth + side * 5))
+		craft.box(house, Vector3(side * (half_w - .68), .72, half_d + .018), Vector3(.62, .42, .04), stain)
+	var span := half_d + eaves + .09
+	var roof_half_w := half_w + eaves
+	var loose_count := 3 if severe else 2
+	for i in range(loose_count):
+		var x := lerpf(-half_w * .55, half_w * .55, float(i + 1) / float(loose_count + 1))
+		var pt := _roof_point(x, 1.0, .48 + i * .12, roof_half_w, span, rise)
+		var patch := craft.stone(house, pt + Vector3(0, .06, .02), Vector3(.48, .09, .40), moss if i % 2 == 0 else lichen, i + 7)
+		patch.rotation.y = .28 * (i - 1)
+	if severe:
+		var ridge_y := EAVE_HEIGHT + rise + .09
+		craft.stone(house, Vector3(-half_w * .25, ridge_y, 0), Vector3(.52, .12, .26), moss, 11)
+		craft.box(house, Vector3(half_w * .32, 1.15, half_d + .025), Vector3(.48, .55, .04), craft.mat("897f6d"))
 
 func _porch_details(house: Node3D, id: String, entry: float, depth: float) -> void:
 	var front := depth * .5 - .07

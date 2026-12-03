@@ -1,4 +1,6 @@
+import {advanceHallMail,completeHallMail,hallMailChoices,hallMailReason,hallMailTarget,isHallAid} from './hall-food-mail.js';
 import {completeVisitorAid,visitorAidReason,visitorAidOpportunities} from './visitor-aid.js';
+import {aidRelayGateReason,aidRelayGateChoices,completeAidRelayGate,isAidRelayGate} from './outside-aid-relay.js';
 import type {FormalOpportunity,Resident,World} from '../shared/types.js';
 import type {AidDelivery,AidNotice,OutsideAidAction} from '../shared/outside-aid.js';
 import {goods,itemKeys,itemLabels} from '../shared/items.js';
@@ -20,6 +22,8 @@ const delivery=(w:World,id?:string)=>w.outsideAid?.deliveries.find(d=>d.id===id)
 const validQuantity=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=1&&n<=4;
 function remoteFact(w:World,n:AidNotice,d:AidDelivery|undefined,text:string){const m=merchant(w,d?.merchantId??n.mail!.merchantId)!,e=emitLedgerEvent(w,{kind:'care',actors:[m.id],place:n.at,text});(d??n).eventIds.push(e.id);m.person.memories.push({eventId:e.id,receivedAt:w.minute,source:'self',text});m.person.revision++;}
 export function outsideAidReason(w:World,r:Resident,a:OutsideAidAction):string|null{
+ if(isAidRelayGate(a))return aidRelayGateReason(w,r,a);
+ if(isHallAid(a))return hallMailReason(w,r,a);
  if(['carryMail','continueMail','returnMail','eatMail','restMail'].includes(a.operation))return visitorAidReason(w,r,a);
  if(w.mode!=='formal'||!w.foreignTrade)return '当前没有既有驿路';
  const m=merchant(w,r.id),n=notice(w,a.noticeId),d=delivery(w,a.deliveryId);
@@ -27,7 +31,7 @@ export function outsideAidReason(w:World,r:Resident,a:OutsideAidAction):string|n
   if(!local(w,r)||!(nearGate(w,r)||w.foreignTrade.knownStationIds.includes(r.id)))return '须具备自主行动能力并知道谷口驿路';
   return w.outsideAid?.notices.some(n=>n.requesterId===r.id&&n.withdrawnAt===null&&n.expiresAt>w.minute)?'本人已有未结束的求助':null;
  }
- if(a.operation==='withdraw')return local(w,r)&&n?.requesterId===r.id&&n.withdrawnAt===null&&n.expiresAt>w.minute?null:'没有本人可撤回的求助';
+ if(a.operation==='withdraw')return local(w,r)&&n?.requesterId===r.id&&(!n.hall||n.hall.authorId===r.id||n.hall.knownBy?.includes(r.id))&&n.withdrawnAt===null&&n.expiresAt>w.minute?null:'没有本人可撤回的求助';
  if(a.operation==='collect'){
   if(!local(w,r)||!d||d.residentId!==r.id||d.status!=='arrived'||!nearGate(w,r))return '本人尚未在谷口看到可领取的送达物资';
   const request=notice(w,d.noticeId)!;
@@ -45,8 +49,10 @@ export function outsideAidReason(w:World,r:Resident,a:OutsideAidAction):string|n
  if(a.operation==='dispatch')return (d.inventory[d.item]??0)<d.quantity?'预留食品已损耗，须取消本次安排':notice(w,d.noticeId)!.expiresAt<=w.minute?'来信约定的联络时段已结束':null;
  return '未知求助行动';
 }
-export function outsideAidTarget(w:World,r:Resident,a:OutsideAidAction){const error=outsideAidReason(w,r,a);return {target:{...(w.foreignTrade?.station??r.at)},duration:5,...(error?{error}:{})};}
+export function outsideAidTarget(w:World,r:Resident,a:OutsideAidAction){if(isHallAid(a))return hallMailTarget(w,r,a);const error=outsideAidReason(w,r,a);return {target:{...(w.foreignTrade?.station??r.at)},duration:5,...(error?{error}:{})};}
 export function completeOutsideAid(w:World,r:Resident,a:OutsideAidAction):string|null{
+ if(isAidRelayGate(a))return completeAidRelayGate(w,r,a);
+ if(isHallAid(a))return completeHallMail(w,r,a);
  if(['carryMail','continueMail','returnMail','eatMail','restMail'].includes(a.operation))return completeVisitorAid(w,r,a);
  const error=outsideAidReason(w,r,a);if(error)return error;
  if(['post','withdraw','collect'].includes(a.operation)&&!atGate(w,r))return '须本人实际走到谷口交接点';
@@ -83,6 +89,7 @@ export function completeOutsideAid(w:World,r:Resident,a:OutsideAidAction):string
 }
 function returnStock(w:World,d:AidDelivery){const m=merchant(w,d.merchantId)!;routeFood(w,'aid:'+d.id,'person:'+m.id,d.inventory);for(const [key,n]of Object.entries(d.inventory)){const item=key as AidDelivery['item'];m.person.inventory[item]=(m.person.inventory[item]??0)+n!;}d.inventory={};d.status='returned';}
 export function advanceOutsideAid(w:World){
+ advanceHallMail(w);
  initializeOutsideAid(w);if(!w.outsideAid||w.clock.paused)return;
  for(const d of w.outsideAid.deliveries){
   const n=notice(w,d.noticeId)!,m=merchant(w,d.merchantId)!;
@@ -101,18 +108,19 @@ export function advanceOutsideAid(w:World){
  }
 }
 export function outsideAidOpportunities(w:World,r:Resident,suggestRequest=true):FormalOpportunity[]{
- if(!local(w,r)||!w.foreignTrade)return [];
- const choices:FormalOpportunity[]=[...visitorAidOpportunities(w,r)],add=(id:string,label:string,action:OutsideAidAction)=>{if(!outsideAidReason(w,r,action))choices.push({id:'aid.'+id,label,action});};
+ const hall=hallMailChoices(w,r,suggestRequest);if(!local(w,r)||!w.foreignTrade)return hall;
+ const choices:FormalOpportunity[]=[...hall,...aidRelayGateChoices(w,r),...visitorAidOpportunities(w,r)],add=(id:string,label:string,action:OutsideAidAction)=>{if(!outsideAidReason(w,r,action))choices.push({id:'aid.'+id,label,action});};
  // Distant requests are suggested for known food shortfalls; the gate keeps its physical posting option.
  if(nearGate(w,r)||suggestRequest&&w.foreignTrade.knownStationIds.includes(r.id))add('post','亲自到谷口发布本人一人的食品求助，三日联系期；只有既有信使路过才带走，镇外人可拒绝，不承诺救援',{type:'outsideAid',operation:'post'});
- for(const n of w.outsideAid?.notices??[])if(n.requesterId===r.id){add('withdraw.'+n.id,'亲自到谷口撤回自己的食品求助，已带走的旧信不会瞬间撤回',{type:'outsideAid',operation:'withdraw',noticeId:n.id});if(!nearGate(w,r)&&n.expiresAt>w.minute&&n.withdrawnAt===null)choices.push({id:'aid.visit.'+n.id,label:'回到自己公布的谷口交接点查看有无实际送达物资，不预知镇外答复或运输进度',action:{type:'move',to:{...n.at}}});}
+ for(const n of w.outsideAid?.notices??[])if(n.requesterId===r.id&&(!n.hall||n.hall.authorId===r.id||n.hall.knownBy?.includes(r.id))){add('withdraw.'+n.id,'亲自到谷口撤回自己的食品求助，已带走的旧信不会瞬间撤回',{type:'outsideAid',operation:'withdraw',noticeId:n.id});if(!nearGate(w,r)&&n.expiresAt>w.minute&&n.withdrawnAt===null)choices.push({id:'aid.visit.'+n.id,label:'回到自己公布的谷口交接点查看有无实际送达物资，不预知镇外答复或运输进度',action:{type:'move',to:{...n.at}}});}
  for(const d of w.outsideAid?.deliveries??[])add('collect.'+d.id,`到谷口亲自领取已送达本人名下的${d.inventory[d.item]??0}${itemLabels[d.item]}，随后须另选进食`,{type:'outsideAid',operation:'collect',deliveryId:d.id});
  return choices;
 }
 export function merchantAidOpportunities(w:World,r:Resident):FormalOpportunity[]{
  const choices:FormalOpportunity[]=[],add=(id:string,label:string,action:OutsideAidAction)=>{if(!outsideAidReason(w,r,action))choices.push({id:'aid.'+id,label,action});};
  for(const n of (w.outsideAid?.notices??[]).filter(n=>n.mail?.merchantId===r.id&&n.mail.receivedAt!==null&&n.mail.reply===null&&n.expiresAt>w.minute).slice(0,4)){
-  add('decline.'+n.id,`婉拒已收到的${n.requesterName}本人食品求助，不发出物资`,{type:'outsideAid',operation:'decline',noticeId:n.id});
+  const sender=n.hall?.draftId?(w.residents.find(p=>p.id===n.hall!.authorId)?.name??'现场记录人')+'为'+n.requesterName+'代记':n.requesterName+'本人';
+  add('decline.'+n.id,`婉拒已收到的${sender}食品求助，不发出物资`,{type:'outsideAid',operation:'decline',noticeId:n.id});
   for(const item of itemKeys.filter(i=>goods[i].food>0&&(r.inventory[i]??0)>=1).slice(0,4))for(const quantity of [1,2,4])add(`accept.${n.id}.${item}.${quantity}`,`自愿预留本人${quantity}${itemLabels[item]}回应${n.requesterName}一人的来信；谷口（${n.at.x},${n.at.y}），截止第${n.expiresAt}分钟，尚须另选发运，不承担照护或监护`,{type:'outsideAid',operation:'accept',noticeId:n.id,item,quantity});
  }
  for(const d of w.outsideAid?.deliveries??[])if(d.merchantId===r.id&&d.status==='reserved'){

@@ -20,7 +20,7 @@ export {observedChildCareMealsByDay} from './child-care-meal-evidence.js';
 export {observedCareMealsByDay} from './care-meal-evidence.js';
 import type {FoodLossReceipt,FoodFlowAmount,FoodFlowReceipt} from '../world/food-consumption-evidence.js';
 import {createHash} from 'node:crypto';
-import {createFrontierWorld} from '../world/formal-seed.js';
+import {createLegacyFrontierWorld} from '../world/formal-seed.js';
 import {goods} from '../shared/items.js';
 import {DAY} from '../world/time.js';
 import {VALLEY_VERSION} from '../shared/version.js';
@@ -39,7 +39,7 @@ export const evidenceHash=(value:unknown)=>createHash('sha256').update(JSON.stri
 /** Pure seed inspection, never opens a database, environment file or model. */
 export function prepareNineResidentAcceptance(sourceFingerprint:string){
  if(!/^[a-f0-9]{64}$/.test(sourceFingerprint))throw new Error('Expected a SHA-256 source fingerprint.');
- const world=createFrontierWorld(NINE_RESIDENT_PLAN.seed);
+ const world=createLegacyFrontierWorld(NINE_RESIDENT_PLAN.seed);
  if(world.mode!=='formal'||world.scenario!=='frontier'||world.residents.length!==9||world.minute!==480
   ||world.residents.some((r,index)=>r.id!==NINE_RESIDENT_PLAN.residentIds[index]||r.status!=='alive'||r.residency!=='resident'))throw new Error('Formal seed does not match the proposed protocol.');
  return {schema:1,type:'nine-resident-acceptance-preparation',executionKind:'offline-preparation',

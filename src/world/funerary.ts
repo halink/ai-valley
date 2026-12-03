@@ -1,6 +1,7 @@
 import {initializeLastWishes,advanceLastWishes} from './last-wishes.js';
 import {initializeRelationships,rememberPartnerDeathNotice,socialPresence} from './relationships.js';
 import {deathProof,canObserve,retainDeathKnowledge} from './knowledge.js';
+import {waterBody} from './water-rescue.js';
 import type {Activity,Resident,Vec,World} from '../shared/types.js';import type {FuneraryAction} from '../shared/funerary.js';import {DAY,ageYears} from './time.js';import {coLocated} from './proximity.js';import {distance,same,findPath} from './navigation.js';import {roomLayout} from '../shared/rooms.js';import {emitEvent} from './events.js';
 const person=(w:World,id?:string)=>w.residents.find(p=>p.id===id);
 const adult=(w:World,r:Resident)=>r.status==='alive'&&r.residency!=='outside'&&r.canDecide&&r.canExpress&&ageYears(r.bornAt,w.minute)>=18;
@@ -28,6 +29,7 @@ export function funeraryReason(w:World,r:Resident,a:FuneraryAction):string|null{
  const p=person(w,a.targetId);if(!p)return '没有这项消息指向的人物';
  if(a.operation==='verify')return knownBodyLocation(w,r,p.id)||coLocated(w,r,p,10)?null:'本人尚无实际观察或收到的具体寻找线索';
  if(p.status!=='dead')return '尚无与这项身后事务相符的人物与事实';
+ if(a.operation==='store'&&waterBody(w,p.id))return '遗体留在实际水格，未具备从水中接出的安排';
  const evidence=deathEvidence(w,r,p.id);if(!evidence)return '需要本人亲自发现或核实的死亡证据，听说不等于已经确认';
  if(a.operation==='notify'){const to=person(w,a.recipientId);return to&&to.id!==r.id&&to.status==='alive'&&socialPresence(w,r,to)&&!w.funerary.notices.some(n=>n.reporterId===r.id&&n.recipientId===to.id&&n.personId===p.id)?null:'请亲自向身边的人送达自己已核实、尚未告知的消息';}
  if(a.operation==='store'){if(!adult(w,r)||w.graves.some(g=>g.personId===p.id)||p.body?.reservedBy&&p.body.reservedBy!==r.id)return '遗体已安葬或已有另一项实际搬运安排';const b=w.buildings.find(b=>b.id===a.buildingId);if(!b||!r.knownBuildings.includes(b.id)||!['clinic','lodge'].includes(b.kind)||b.condition<=0||b.ownerId!=='commons'&&b.ownerId!==r.id||p.body?.storedAt===b.id)return '没有已知、有使用权且不同于原暂存处的安置场所';const cargo=r.activity?.cargo;if(cargo?.pickedUp&&cargo.storageId===b.id)return null;return bodyBay(w,b.id,p.id)!==null?null:'本处两处实际暂存位置已满';}
